@@ -2519,7 +2519,8 @@ export class Runs {
     const now = await (this.options.doors ?? hostDoors)({ projectPath: run.projectPath, projectId: run.projectId, token: run.token, kehikko }).catch(() => null)
     if (!now) return null
     const had = new Set(run.doors.map((door) => door.name))
-    const has = new Set(now.map((door) => door.name))
+    /* As a session would be given them now: with this module's own (`start`). */
+    const has = new Set((withOwnDoor(now, this.host(), run.token) ?? now).map((door) => door.name))
     return { added: [...has].filter((name) => !had.has(name)), removed: [...had].filter((name) => !has.has(name)) }
   }
 

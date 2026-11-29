@@ -2098,6 +2098,18 @@ describe('a conversation’s place, on every Kehikot door (protocol 2.4.0)', () 
     expect(none.logged.join('\n')).toContain('no host gave this session its doors')
   })
 
+  test('a session given its own door, when the host lists none of this module’s, has the doors it would be given now', async () => {
+    const w = world({
+      configures: true,
+      host: 'http://127.0.0.1:4180',
+      configBase: project(),
+      doors: async (one) => [{ module: 'kehikko', name: 'kehikko', url: `http://127.0.0.1:4180/mcp?kehikot-place=${one.token}`, transport: 'http' }],
+    })
+    const run = (await w.runs.open(ask(project(), null, KEYED), new Watcher())) as Run
+    expect(run.doors.some((door) => door.module === 'kehikot.opencode')).toBe(true)
+    expect(await w.runs.doorsChanged(B)).toEqual({ added: [], removed: [] })
+  })
+
   test('a module added to the kehikko is a door the running session lacks', async () => {
     const dir = project()
     let notes = false
