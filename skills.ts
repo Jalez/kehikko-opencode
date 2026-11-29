@@ -164,7 +164,13 @@ function frontOf(text: string): { fields: Map<string, string>; body: string } {
     const said = /^([A-Za-z][A-Za-z0-9_-]*)\s*:\s*(.*)$/.exec(raw)
     if (!said) continue
     let value = said[2]!.trim()
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1)
+    if (value.startsWith('"') && value.endsWith('"') && value.length > 1) {
+      try {
+        value = JSON.parse(value) as string
+      } catch {
+        value = value.slice(1, -1)
+      }
+    } else if (value.startsWith("'") && value.endsWith("'") && value.length > 1) value = value.slice(1, -1).replaceAll("''", "'")
     fields.set(said[1]!.toLowerCase(), value)
   }
   return { fields, body: text.slice(match[0].length) }

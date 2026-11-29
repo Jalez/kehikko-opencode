@@ -828,7 +828,7 @@ describe('a session that is already running somewhere else', () => {
     expect(rows[0]?.textContent).toContain('Leave it')
     expect(rows[1]?.textContent).toContain('Open it here anyway')
     /* What a copy means is beside the word, before it is chosen. */
-    expect(rows[1]?.textContent).toContain('offers to retry once it is closed there, or to fork it')
+    expect(rows[1]?.textContent).toContain('keeps no lock on a conversation')
     /* The keyboard starts on the answer that starts nothing. */
     expect(question.querySelector('[aria-selected="true"]')?.getAttribute('data-row')).toBe('leave')
     expect(document.activeElement).toBe(question)
