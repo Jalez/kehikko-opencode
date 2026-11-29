@@ -130,6 +130,13 @@ describe('bring: a compare-and-set of one conversation’s place', () => {
     expect(JSON.stringify(readPlaces(dir))).toBe(before)
   })
 
+  test('a move made while OpenCode is asked is not overwritten', async () => {
+    const dir = project()
+    const { given } = needs([])
+    const racing = async () => (assign(dir, named(ELSE), A), [rec(A, 'x', 1, { folder: dir })])
+    expect(await bring({ project: dir, session: A, to: THERE, from: null }, { ...given, program: { ...given.program, sessions: racing } })).toMatchObject({ outcome: 'elsewhere', place: ELSE })
+  })
+
   test('undo: `to: null, from: <place>` takes it back off, and only while it is still there', async () => {
     const dir = project()
     const { given } = needs([rec(A, 'x', 1)])

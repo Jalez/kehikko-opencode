@@ -104,6 +104,11 @@ describe('what a place holds', () => {
     const row = said.sessions.find((one) => one.id === renamed)
     expect(row?.label).toBe('asked before the rename')
     expect(row && 'missing' in row).toBe(false)
+    /* A task's title stands before its first prompt in the list (`titled`). */
+    const given = new Runs({ spawn: () => { throw new Error('nothing is started by reading') }, screen: headless })
+    ;(given as unknown as { titles: Map<string, string> }).titles.set(renamed, 'A task')
+    const again = (await listing(project, placeKey(METHODS), given)) as Listing
+    expect(again.sessions.find((one) => one.id === renamed)?.label).toBe('A task')
   })
 
   test('a session OpenCode has no record of on this computer is listed from what was kept beside it, and marked as not here', async () => {
