@@ -1743,6 +1743,8 @@ describe('the activity list a page passes to the host', () => {
 
     test('an unanswered decision outlives being put away and a restart of this module; nothing is kept alive, woken or typed into for it', async () => {
       const { dir, w, run, hear, decisionRow } = await going()
+      /* Now, as the records another test file left of these ids are older. */
+      w.later(Date.now())
       w.runs.tellFinished(run.token!, 'needs-decision', 'Merge now?', ['yes', 'no'])
       hear('Stop')
       const asked = decisionRow()!
@@ -1877,6 +1879,8 @@ describe('the activity list a page passes to the host', () => {
 
     test('a newer question replaces the kept one, and a question answered in the conversation’s own record goes', async () => {
       const { dir, w, run, hear, lists_, decisionRow } = await going()
+      /* Now, as the records another test file left of these ids are older. */
+      w.later(Date.now())
       w.runs.tellFinished(run.token!, 'needs-decision', 'Which branch?')
       hear('Stop')
       hear('UserPromptSubmit')
@@ -1901,6 +1905,8 @@ describe('the activity list a page passes to the host', () => {
 
     test('a conversation the program no longer has asks nothing; one that is there again does', async () => {
       const { dir, w, run, hear } = await going()
+      /* Now, as the records another test file left of these ids are older. */
+      w.later(Date.now())
       w.runs.tellFinished(run.token!, 'needs-decision', 'Merge now?')
       hear('Stop')
       w.ptys[0]!.ends(0)
@@ -1914,6 +1920,8 @@ describe('the activity list a page passes to the host', () => {
 
     test('a disconnected conversation’s question stays the person’s, at no place; one that is none of Kehikot’s is not asked about', async () => {
       const { dir, w, run, hear } = await going()
+      /* Now, as the records another test file left of these ids are older. */
+      w.later(Date.now())
       w.runs.tellFinished(run.token!, 'needs-decision', 'Merge now?')
       hear('Stop')
       w.ptys[0]!.ends(0)
@@ -1959,6 +1967,8 @@ describe('the activity list a page passes to the host', () => {
 
     test('a placed conversation’s question outlives a restart too', async () => {
       const { dir, w } = await going()
+      /* Now, as the records another test file left of these ids are older. */
+      w.later(Date.now())
       assign(dir, HERE, A)
       w.runs.tellAdopted(tokenFor(dir, A, freshToken)!, 'needs-decision', 'Ship it?', ['yes', 'no'])
       expect((await restarted(dir, [A])).rowOf(A)).toMatchObject({ label: 'Ship it?', question: { text: 'Ship it?', choices: ['yes', 'no'] } })
