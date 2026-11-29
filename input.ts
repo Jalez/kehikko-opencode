@@ -84,7 +84,7 @@ export function typedByPerson(data: string): boolean {
  * and until the program has been seen at its prompt after the last line was sent.
  *
  * Counted, not read: printable characters add, Backspace takes one away, Enter sends (and the
- * count is nothing), Ctrl+C and Ctrl+U empty the line, and every escape sequence (an arrow, a
+ * count is nothing), Ctrl+J is a new line of the same text in every program there is a module for, Ctrl+C and Ctrl+U empty the line, and every escape sequence (an arrow, a
  * function key) and every reply of the emulator's is passed over. A bracketed paste adds its
  * length. It is a count and not a copy of the line: no character of it is kept. What it cannot
  * see — a word deleted with Ctrl+W, a line emptied by Esc Esc — leaves it counting more than is
@@ -94,6 +94,10 @@ export interface Prompt {
   chars: number
   /** When a line was last sent; 0 for never. */
   sentAt: number
+  /** Whether what was typed last sent something: Enter itself, with something typed. Not Enter at an empty prompt, in a paste, or as a new line (with Shift or Alt, Ctrl+J). */
+  sent?: boolean
+  /** Whether the last character is a backslash, where Enter after one is a new line (`escapedEnter`). */
+  escaped?: boolean
 }
 
 export const emptyPrompt = (): Prompt => ({ chars: 0, sentAt: 0 })
@@ -101,17 +105,22 @@ export const emptyPrompt = (): Prompt => ({ chars: 0, sentAt: 0 })
 const PASTE = /\x1b\[200~([\s\S]*?)\x1b\[201~/g
 const SEQUENCE = /\x1b(?:\[[0-9;?<>=]*[ -/]*[@-~]|O.|[^[O])/g
 
-export function promptAfter(prompt: Prompt, data: string, now: number): Prompt {
+export function promptAfter(prompt: Prompt, data: string, now: number, escapedEnter = false): Prompt {
   let chars = prompt.chars
   let sentAt = prompt.sentAt
+  let sent = false
+  let escaped = prompt.escaped ?? false
   const said = data.replace(NOT_A_PERSON, '').replace(PASTE, (_all, pasted: string) => '\u0000'.repeat(Math.min(pasted.length, 100_000))).replace(SEQUENCE, '')
   for (const one of said) {
-    if (one === '\r' || one === '\n') {
+    if (one === '\r' && escaped) chars += 1
+    else if (one === '\r') {
+      sent ||= chars > 0
       chars = 0
       sentAt = now
     } else if (one === '\x03' || one === '\x15') chars = 0
     else if (one === '\x7f' || one === '\b') chars = Math.max(0, chars - 1)
-    else if (one === '\u0000' || one >= ' ') chars += 1
+    else if (one === '\u0000' || one === '\n' || one >= ' ') chars += 1
+    escaped = escapedEnter && one === '\\'
   }
-  return { chars, sentAt }
+  return { chars, sentAt, ...(sent ? { sent } : {}), ...(escaped ? { escaped } : {}) }
 }

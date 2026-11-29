@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { listing, runOf, type Listing } from '../doors.ts'
-import { CLOSED, Runs, activityRows, keptProjects, sameProject, TELL_ENV, TICKET, fenced, headless, opening, readPlace, sayable, type Follower, type Notice, type Opening, type Pty, type Run, type RunsOptions, type Stated, type Viewer } from '../live.ts'
+import { CLOSED, Runs, activityRows, keptProjects, deliveryOf, sameProject, TELL_ENV, TICKET, fenced, headless, opening, readPlace, sayable, type Follower, type Notice, type Opening, type Pty, type Run, type RunsOptions, type Stated, type Viewer } from '../live.ts'
 import { placeKey } from '../place.ts'
 import { GUARDED_TOOLS, RESEARCH_LINE, SELF as CONTEXT_SELF, type GuardAnswer, unguardedHook as UNGUARDED } from '../context.ts'
 import { WORK_QUEUE_FRESH_MS } from '../workQueue.ts'
@@ -1725,6 +1725,243 @@ describe('the activity list a page passes to the host', () => {
       w.later(60_000)
       expect(w.runs.deliver(B, '⟦Your person via Kehikot · reply⟧ origin')).toBe(true)
       expect(decisionRow()).toBeUndefined()
+    })
+
+    /** What this project's record keeps of a conversation's question. */
+    const keptOf = (dir: string, id = B) => {
+      const read = readPlaces(dir)
+      return read.ok ? read.value.sessions[id]?.decision : undefined
+    }
+    /** A module started anew on what is on disk: the program still has `ids`. */
+    async function restarted(dir: string, ids: string[]) {
+      const again = world(TOLD)
+      for (const id of ids) again.records(dir, id, 'tighten the methods section')
+      again.runs.know(dir)
+      await again.runs.recovered(dir)
+      return { again, rowOf: (id = B) => again.runs.activity().find((one) => one.id === `${id}:decision`) }
+    }
+
+    test('an unanswered decision outlives being put away and a restart of this module; nothing is kept alive, woken or typed into for it', async () => {
+      const { dir, w, run, hear, decisionRow } = await going()
+      w.runs.tellFinished(run.token!, 'needs-decision', 'Merge now?', ['yes', 'no'])
+      hear('Stop')
+      const asked = decisionRow()!
+      expect(asked).toMatchObject({ label: 'Merge now?', place: expect.anything() })
+      w.later(31 * 60_000)
+      expect(w.runs.rest()).toEqual([run])
+      await settle()
+      expect(w.runs.sessions()).toEqual([])
+      expect(decisionRow()).toEqual(asked)
+      const typed = w.ptys[0]!.typed.length
+      await w.runs.readCutOffs(dir, true)
+      expect(decisionRow()).toEqual(asked)
+      expect([w.ptys.length, w.ptys[0]!.typed.length]).toEqual([1, typed])
+      const { again, rowOf } = await restarted(dir, [B])
+      /* The same item, since the same time: one the person dismissed stays dismissed. */
+      expect(rowOf()).toEqual(asked)
+      expect(activityItemsSchema.safeParse([rowOf()!]).success).toBe(true)
+      expect(again.ptys).toEqual([])
+    })
+
+    test('the answer to a put-away conversation’s question reaches it, and withdraws the question', async () => {
+      const { dir, w, run, hear, decisionRow } = await going()
+      w.runs.tellFinished(run.token!, 'needs-decision', 'Which remote?')
+      hear('Stop')
+      tokenFor(dir, B, freshToken)
+      w.ptys[0]!.ends(0)
+      await settle()
+      expect(w.runs.deliverySessions().find((one) => one.key === B)).toMatchObject({ state: 'asleep', own: true })
+      const answer = '⟦Your person via Kehikot · reply⟧ origin'
+      const resumed = w.runs.resumeFor(B, answer)
+      await settle()
+      expect(w.runs.sessions().length).toBe(1)
+      expect(decisionRow()).toBeDefined()
+      /* Seen at its prompt. */
+      w.runs.standing = () => ({ state: 'idle', why: null }) as unknown as ReturnType<typeof w.runs.standing>
+      expect(await resumed).toBe(true)
+      expect(w.ptys.at(-1)!.typed.join('')).toContain(answer)
+      expect(decisionRow()).toBeUndefined()
+      expect(keptOf(dir)).toBeUndefined()
+    })
+
+    test('a question older than a day: its conversation is resumed for the person’s answer to it, and for nobody else', async () => {
+      const { dir, w, run, hear } = await going()
+      w.runs.tellFinished(run.token!, 'needs-decision', 'Which remote?')
+      hear('Stop')
+      tokenFor(dir, B, freshToken)
+      assign(dir, HERE, A)
+      tokenFor(dir, A, freshToken)
+      w.ptys[0]!.ends(0)
+      await settle()
+      /* The day after: one with no question is no longer listed, as before. */
+      w.later(Date.now() + 25 * 60 * 60_000 - 1_000_000)
+      expect(w.runs.deliverySessions().map((one) => one.key)).toEqual([B])
+      const you = { module: 'kehikot.opencode', session: B, place: { epic: null, parts: [], kehikko: null } }
+      const message = (id: number, person: boolean, to: Record<string, unknown>) => ({ id, at: '2026-10-31T14:00:00.000Z', from: { module: 'kehikot.other', name: 'Other', session: person ? null : 's', place: { epic: null, parts: [], kehikko: null }, person }, to, thread: null, body: 'origin' })
+      const waking = async (messages: unknown[]) => {
+        const resumed: string[] = []
+        w.runs.resumeFor = async (key) => (resumed.push(key), true)
+        const ask = async (_method: string, params: { unread?: boolean }) => ({ ok: true, data: messageReadResult.parse({ messages, unread: params.unread ? 0 : messages.length, you }) })
+        await deliveryOf(w.runs, () => {}, undefined, ask as unknown as Parameters<typeof deliveryOf>[3]).tick()
+        return resumed
+      }
+      const session = { session: { module: 'kehikot.opencode', session: B } }
+      expect(await waking([message(1, false, session)])).toEqual([])
+      expect(await waking([message(1, true, { project: true })])).toEqual([])
+      expect(await waking([message(1, true, session)])).toEqual([B])
+    })
+
+    test('a decision is withdrawn when the person sends, not at a key, a paste, a new line or an Enter that sends nothing', async () => {
+      const { dir, w, run, hear, decisionRow } = await going()
+      w.runs.tellFinished(run.token!, 'needs-decision', 'Merge now?')
+      hear('Stop')
+      const type = (...keys: string[]) => {
+        for (const key of keys) {
+          w.later(1_000)
+          w.runs.type(run, key)
+        }
+      }
+      /* Enter at an empty prompt, keys that type nothing, and a look around. */
+      type('\r', '\x1b', '\x1b[A', '\x1b[B', '\x1bOC', '\t', '\x1b[I', '\r')
+      w.runs.resize(run, 90, 20)
+      expect(decisionRow()).toBeDefined()
+      /* Text, new lines of it (Alt+Enter, Ctrl+J, Shift+Enter where a terminal says it), a paste of several lines. */
+      type('y', 'e', 's', '\x1b\r', '\n', '\x1b[13;2u', '\x1b[200~and\rthen\n\x1b[201~')
+      expect(decisionRow()).toBeDefined()
+      expect(keptOf(dir)).toBeDefined()
+      type('\r')
+      expect(decisionRow()).toBeUndefined()
+      expect(keptOf(dir)).toBeUndefined()
+    })
+
+    test('Enter after a backslash, as OpenCode takes it', async () => {
+      const { w, run, hear, decisionRow } = await going()
+      w.runs.tellFinished(run.token!, 'needs-decision', 'Merge now?')
+      hear('Stop')
+      for (const key of ['y', '\\', '\r']) {
+        w.later(1_000)
+        w.runs.type(run, key)
+      }
+      /* It sends, the backslash with it. */
+      expect(decisionRow()).toBeUndefined()
+    })
+
+    test('keys that answer a question on the program’s screen do not answer the decision', async () => {
+      const { w, run, hear, decisionRow } = await going()
+      w.runs.tellFinished(run.token!, 'needs-decision', 'Merge now?')
+      hear('Stop')
+      for (const keys of [['y\r'], ['\x1b[B', '\r']]) {
+        hear('PermissionRequest')
+        expect(run.state).toBe('needs-you')
+        for (const key of keys) {
+          w.later(1_000)
+          w.runs.type(run, key)
+        }
+        expect(decisionRow()).toBeDefined()
+      }
+    })
+
+    test('a question asked before the conversation was on the record is kept once it is', async () => {
+      const dir = project()
+      const w = world(TOLD)
+      const run = (await w.runs.open(ask(dir, null, NAMED), new Watcher())) as Run
+      await settle()
+      run.token = freshToken()
+      w.runs.tellFinished(run.token, 'needs-decision', 'Merge now?')
+      run.decision = { state: 'attention', event: 'needs-decision', label: 'Merge now?', detail: '', asks: { text: 'Merge now?', choices: [] }, at: 7 }
+      expect(keptOf(dir)).toBeUndefined()
+      w.records(dir, B, 'tighten the methods section')
+      await w.runs.settle(run)
+      expect(keptOf(dir)).toEqual({ at: 7, text: 'Merge now?', choices: [] })
+    })
+
+    test('a newer question replaces the kept one, and a question answered in the conversation’s own record goes', async () => {
+      const { dir, w, run, hear, lists_, decisionRow } = await going()
+      w.runs.tellFinished(run.token!, 'needs-decision', 'Which branch?')
+      hear('Stop')
+      hear('UserPromptSubmit')
+      w.runs.tellFinished(run.token!, 'needs-decision', 'Which remote?')
+      hear('Stop')
+      expect(keptOf(dir)).toMatchObject({ text: 'Which remote?' })
+      w.ptys[0]!.ends(0)
+      await settle()
+      expect(decisionRow()).toMatchObject({ label: 'Which remote?' })
+      /* The program wrote the person's prompt down (a key of theirs that sends, another terminal). */
+      await w.runs.readCutOffs(dir, true)
+      const internals = w.runs as unknown as { heardPrompt(id: string, at: number): void }
+      internals.heardPrompt(B, keptOf(dir)!.at)
+      expect(w.runs.activity().some((one) => one.id === `${B}:decision`)).toBe(true)
+      internals.heardPrompt(B, keptOf(dir)!.at + 1)
+      expect(w.runs.activity().some((one) => one.id === `${B}:decision`)).toBe(false)
+      await w.runs.readCutOffs(dir, true)
+      expect(keptOf(dir)).toBeUndefined()
+      expect((await restarted(dir, [B])).rowOf()).toBeUndefined()
+      expect(lists_.length).toBeGreaterThan(0)
+    })
+
+    test('a conversation the program no longer has asks nothing; one that is there again does', async () => {
+      const { dir, w, run, hear } = await going()
+      w.runs.tellFinished(run.token!, 'needs-decision', 'Merge now?')
+      hear('Stop')
+      w.ptys[0]!.ends(0)
+      await settle()
+      const { again, rowOf } = await restarted(dir, [])
+      expect(rowOf()).toBeUndefined()
+      again.records(dir, B, 'tighten the methods section')
+      await again.runs.readCutOffs(dir, true)
+      expect(rowOf()).toBeDefined()
+    })
+
+    test('a disconnected conversation’s question stays the person’s, at no place; one that is none of Kehikot’s is not asked about', async () => {
+      const { dir, w, run, hear } = await going()
+      w.runs.tellFinished(run.token!, 'needs-decision', 'Merge now?')
+      hear('Stop')
+      w.ptys[0]!.ends(0)
+      await settle()
+      detach(dir, placeKey(NAMED), B)
+      expect((await restarted(dir, [B])).rowOf()).toMatchObject({ label: 'Merge now?' })
+      expect((await restarted(dir, [B])).rowOf()!.place).toBeUndefined()
+      ignore(dir, B)
+      expect((await restarted(dir, [B])).rowOf()).toBeUndefined()
+    })
+
+    test('a process that moves to another conversation leaves the question with the one that asked it', async () => {
+      const { dir, w, run, hear, lists_ } = await going()
+      w.runs.tellFinished(run.token!, 'needs-decision', 'Merge now?')
+      hear('Stop')
+      w.records(dir, 'ses_44444444444444444444444444444444', 'another')
+      await (w.runs as unknown as { moveTo(run: Run, now: string): Promise<void> }).moveTo(run, 'ses_44444444444444444444444444444444')
+      expect(run.settled).toBe('ses_44444444444444444444444444444444')
+      expect(lists_.at(-1)!.filter((one) => one.id.endsWith(':decision')).map((one) => one.id)).toEqual([`${B}:decision`])
+      /* What is sent to the conversation it is on now is no answer to the other's. */
+      w.later(1_000)
+      w.runs.type(run, 'go on')
+      w.runs.type(run, '\r')
+      expect(lists_.at(-1)!.some((one) => one.id === `${B}:decision`)).toBe(true)
+    })
+
+    test('a process that moves to a conversation with a question has not answered it', async () => {
+      const { dir, w, run, lists_ } = await going()
+      w.records(dir, 'ses_44444444444444444444444444444444', 'another')
+      assign(dir, HERE, 'ses_44444444444444444444444444444444')
+      w.runs.tellAdopted(tokenFor(dir, 'ses_44444444444444444444444444444444', freshToken)!, 'needs-decision', 'Ship it?')
+      w.later(1_000)
+      w.runs.type(run, '/resume')
+      w.runs.type(run, '\r')
+      await (w.runs as unknown as { moveTo(run: Run, now: string): Promise<void> }).moveTo(run, 'ses_44444444444444444444444444444444')
+      expect(run.settled).toBe('ses_44444444444444444444444444444444')
+      w.runs.recorded()
+      expect(lists_.at(-1)!.some((one) => one.id === 'ses_44444444444444444444444444444444:decision')).toBe(true)
+      w.later(1_000)
+      w.runs.type(run, 'yes\r')
+      expect(lists_.at(-1)!.some((one) => one.id === 'ses_44444444444444444444444444444444:decision')).toBe(false)
+    })
+
+    test('a placed conversation’s question outlives a restart too', async () => {
+      const { dir, w } = await going()
+      assign(dir, HERE, A)
+      w.runs.tellAdopted(tokenFor(dir, A, freshToken)!, 'needs-decision', 'Ship it?', ['yes', 'no'])
+      expect((await restarted(dir, [A])).rowOf(A)).toMatchObject({ label: 'Ship it?', question: { text: 'Ship it?', choices: ['yes', 'no'] } })
     })
 
     test('a conversation placed after it started keeps its decision through its later turns too', async () => {

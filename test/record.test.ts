@@ -7,7 +7,7 @@ import { moduleFile } from 'kehikot-module-protocol'
 
 import { ID } from '../manifest.ts'
 import { placeKey } from '../place.ts'
-import { IGNORE, attach, detach, follow, note, readPlaces, rekey, sessionsAt, type Places } from '../record.ts'
+import { IGNORE, attach, detach, follow, markSession, note, readPlaces, rekey, sessionsAt, type Places } from '../record.ts'
 
 const made: string[] = []
 const project = () => {
@@ -452,5 +452,38 @@ describe('a conversation carried on under another id', () => {
     detach(dir, placeKey(ONE), A)
     const after = readPlaces(dir)
     expect(after.ok && after.value.places[placeKey(ONE)]?.current).toBeUndefined()
+  })
+})
+
+describe('a question that is kept', () => {
+  const asked = { at: 5, text: 'Merge now?', choices: ['yes', 'no'] }
+  const ask = (dir: string) => {
+    attach(dir, METHODS, A)
+    markSession(dir, A, (entry) => ((entry.decision = asked), true))
+  }
+
+  test('stays through what else is learnt of the conversation, and is the conversation’s when it is carried on', () => {
+    const dir = project()
+    ask(dir)
+    note(dir, A, { label: 'what it was first asked' })
+    expect(places(dir).sessions[A]!.decision).toEqual(asked)
+    follow(dir, A, B)
+    expect(places(dir).sessions[B]!.decision).toEqual(asked)
+    expect(places(dir).sessions[A]!.decision).toBeUndefined()
+  })
+
+  test('what is not one is left out: no question, no time; choices that could not be offered', () => {
+    const dir = project()
+    const file = moduleFile(dir, ID, 'places')!
+    const read = (decision: unknown) => {
+      ask(dir)
+      const raw = JSON.parse(readFileSync(file, 'utf8'))
+      raw.sessions[A].decision = decision
+      writeFileSync(file, JSON.stringify(raw))
+      return places(dir).sessions[A]!.decision
+    }
+    for (const bad of [null, 'x', {}, { text: 'Merge?' }, { at: -1, text: 'Merge?' }, { at: 1.5, text: 'Merge?' }, { at: 1, text: ' ' }, { at: 1, text: 7 }]) expect([bad, read(bad)]).toEqual([bad, undefined])
+    expect(read({ at: 1, text: 'x'.repeat(2000), choices: 'yes' })).toEqual({ at: 1, text: 'x'.repeat(1000), choices: [] })
+    expect(read({ at: 1, text: 'Merge?', choices: ['yes'] })).toEqual({ at: 1, text: 'Merge?', choices: ['yes'] })
   })
 })

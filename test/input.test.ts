@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { typedByPerson } from '../input.ts'
+import { emptyPrompt, promptAfter, typedByPerson } from '../input.ts'
 
 /**
  * What an emulator sends that a person did not type.
@@ -108,5 +108,33 @@ describe('what a person types', () => {
     expect(typedByPerson(`${ESC}[1;2R`)).toBe(false)
     /* Unmodified, it is not. */
     expect(typedByPerson(`${ESC}OR`)).toBe(true)
+  })
+})
+
+describe('what a person sends', () => {
+  const after = (keys: string[], escapedEnter = false) => keys.reduce((prompt, key) => promptAfter(prompt, key, 7, escapedEnter), emptyPrompt())
+
+  test('Enter with something typed sends it, once', () => {
+    expect(after(['y', 'e', 's', '\r'])).toEqual({ chars: 0, sentAt: 7, sent: true })
+    expect(after(['yes\r']).sent).toBe(true)
+    expect(after(['yes\r\r']).sent).toBe(true)
+    expect(after(['yes', '\r', '\r']).sent).toBeUndefined()
+    expect(after(['yes', '\r', 'n']).sent).toBeUndefined()
+  })
+
+  test('nothing else does: an empty prompt, a new line, a paste, a key that types nothing', () => {
+    for (const keys of [['\r'], ['y', '\x7f', '\r'], ['y', '\n'], ['y', `${ESC}\r`], ['y', `${ESC}[13;2u`], [`${ESC}[200~a\rb\n${ESC}[201~`], ['y', ESC], ['y', `${ESC}[A`], ['y', '\t'], ['y', `${ESC}[I`]]) {
+      expect([keys, after(keys).sent]).toEqual([keys, undefined])
+    }
+    /* A new line is more of what is typed, and unsent. */
+    expect(after(['y', '\n', `${ESC}[200~a\rb${ESC}[201~`]).chars).toBe(5)
+    expect(after(['\n', '\r']).sent).toBe(true)
+  })
+
+  test('Enter after a backslash is a new line only where the program says so', () => {
+    expect(after(['y', '\\', '\r'])).toMatchObject({ chars: 0, sent: true })
+    expect(after(['y', '\\', '\r'], true)).toEqual({ chars: 3, sentAt: 0 })
+    expect(after(['y\\\rz\r'], true).sent).toBe(true)
+    expect(after(['\\', 'x', '\r'], true).sent).toBe(true)
   })
 })
