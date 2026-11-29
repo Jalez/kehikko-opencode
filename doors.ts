@@ -92,6 +92,7 @@ export const HOST_DOOR = hostDoor(() => {
   return {
     program: PROGRAM,
     holds: (session) => runs.find(session) !== null,
+    sessionOf: (asked) => runs.sessionOf(asked),
     rehome: (session, place) => runs.rehome(session, place),
     told: (projectPath, assigned) => runs.told(projectPath, assigned),
     start: (projectPath, place, brief, title, id) => runs.startTask(projectPath, place, brief, title, id),
@@ -396,7 +397,7 @@ export async function listing(
     const kept = Object.hasOwn(read.value.sessions, id) ? read.value.sessions[id] : undefined
     const keptAt = kept?.lastActive ? Date.parse(kept.lastActive) : NaN
     const said = known.get(id)
-    const label = said?.label || run?.label || kept?.label || ''
+    const label = runs.titled(id, said) || run?.label || kept?.label || ''
     return {
       id,
       label,

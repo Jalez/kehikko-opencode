@@ -18,7 +18,7 @@ import { Gauges, contextOf, type Context, type Reported } from './meter.ts'
 import { isKehikkoKey, kehikkoOf, placeKey, sortedParts, type Kehikko } from './place.ts'
 import { readSpace, type SpaceStep } from './spaces.ts'
 import { PERSON_FRAME, cutOffs, cutOffWords, lastPrompt, midTurn, type CutOff } from './cutoff.ts'
-import { PROGRAM, WORDS, headOf, home, learnSession, recordFile, sessionName, type Active, type ActiveStatus, type Program, type Running, type State } from './program.ts'
+import { LABEL_CHARS, PROGRAM, WORDS, headOf, home, learnSession, learnedSession, recordFile, sessionName, type Active, type ActiveStatus, type Program, type Running, type State } from './program.ts'
 import { PLACE_TOKEN, assign, attach, born, byToken, follow, homeOf, isDetached, markSession, markSessions, note, projectRoot, readPlaces, readSettings, recordedIds, sighted, stayDetached, tokenFor, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
 import { readKeptGuards, writeKeptGuards } from './restarted.ts'
 import { removeKit, sessionKit, sweepKits, writeUnguarded } from './skills.ts'
@@ -2128,6 +2128,31 @@ export class Runs {
     return false
   }
 
+  /** The titles of the tasks started here, by conversation (`entitle`). */
+  private readonly titles = new Map<string, string>()
+
+  /** A conversation's label: its program's, except that a task's title stands before its first prompt, the brief. */
+  titled(session: string, known: { label: string; firstPrompt?: string } | undefined): string {
+    const given = this.titles.get(session)
+    return given && (!known?.label || known.label === known.firstPrompt) ? given : (known?.label ?? '')
+  }
+
+  /** A task's title as its conversation's label, until its program gives it one of its own. */
+  private entitle(run: Run, title: string): void {
+    const said = title.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, LABEL_CHARS)
+    if (!said || !run.settled) return
+    const session = run.settled
+    this.titles.set(session, said)
+    while (this.titles.size > 256) this.titles.delete(this.titles.keys().next().value!)
+    run.label = said
+    markSession(run.projectPath, session, (entry) => {
+      if (entry.label === said) return false
+      entry.label = said
+      return true
+    })
+    this.changed()
+  }
+
   /**
    * A new conversation for one of Kehikot's own tasks (protocol 2.88.0, `agent.tasks`): started the
    * way a place starts one (`start`), with no viewer, filed under `place` once OpenCode names it
@@ -2155,7 +2180,10 @@ export class Runs {
     this.log(`opencode: started ${run.id} in ${root.value} for a task of Kehikot's${title ? ` (${title.slice(0, 80)})` : ''}`)
     for (let tries = Math.ceil((this.options.taskWait ?? TASK_WAIT) / TASK_EVERY); tries > 0 && !run.ended; tries -= 1) {
       if (!run.settled) await this.settle(run).catch(() => {})
-      if (run.settled) return { ok: true, session: run.settled }
+      if (run.settled) {
+        this.entitle(run, title)
+        return { ok: true, session: run.settled }
+      }
       await new Promise((done) => setTimeout(done, TASK_EVERY))
     }
     if (run.ended) return { ok: false, why: `${this.program.name} ended before it started the conversation.` }
@@ -2199,6 +2227,14 @@ export class Runs {
       if (run.what === 'session' && (run.id === id || run.settled === id)) return run
     }
     return null
+  }
+
+  /**
+   * The conversation an id stands for: the handle `start` answered (protocol 2.99.0) is its run's own
+   * id, and the conversation's is the one its program gave it. Any other id is itself.
+   */
+  sessionOf(asked: string): string {
+    return this.find(asked)?.settled ?? learnedSession(asked) ?? asked
   }
 
   /** The sessions running now, oldest first. */
@@ -2908,7 +2944,7 @@ export class Runs {
     }
     run.asked += 1
     const known = (await this.program.sessions(run.projectPath, [run.settled])).find((one) => one.id === run.settled)
-    const label = known?.label ?? ''
+    const label = this.titled(run.settled, known)
     if (run.place) {
       /* Started here: it belongs here from its first moment, with its token. */
       const written = born(run.projectPath, run.place, run.settled, run.token, { label, lastActive: known?.lastActive })
