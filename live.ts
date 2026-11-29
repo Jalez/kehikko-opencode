@@ -9,9 +9,9 @@ import type { Duplex } from 'node:stream'
 import { PROJECT_ID, projectFile, readProjectFile } from 'kehikot-module-protocol'
 import { RESUME_WINDOW_MS, cutOffByRestart, keepsCutOffMark, restartOf, resumeLine } from 'kehikot-module-protocol'
 import type { RunSockets } from 'kehikot-module-protocol/run'
-import { messageDelivery, mintTicket, pasted, sameTicket, watchKnownProjects, type DeliverySession, type KnownProjects, type KnownProjectsOptions, startingHost } from 'kehikot-module-protocol/serve'
+import { askHost, messageDelivery, mintTicket, pasted, sameTicket, watchKnownProjects, type DeliverySession, type KnownProjects, type KnownProjectsOptions, startingHost } from 'kehikot-module-protocol/serve'
 import type { DeliveryState } from 'kehikot-module-protocol'
-import { DECISION_EVENT, RESEARCH_COMPLETE_EVENT, STALLED_EVENT, TURN_EVENTS, TURN_KINDS, TURN_REMINDER, toldReply, turnEnd, turnQuestion, turnReminder, type ActivityQuestion, type TurnEnd, type TurnKind, type TurnReminder } from 'kehikot-module-protocol'
+import { DECISION_EVENT, DELIVER_MOST, LIMITS, isPersonMessage, wakeMessages, RESEARCH_COMPLETE_EVENT, STALLED_EVENT, TURN_EVENTS, TURN_KINDS, TURN_REMINDER, toldReply, turnEnd, turnQuestion, turnReminder, type ActivityQuestion, type TurnEnd, type TurnKind, type TurnReminder } from 'kehikot-module-protocol'
 
 import { emptyPrompt, promptAfter, typedByPerson, type Prompt } from './input.ts'
 import { Gauges, contextOf, type Context, type Reported } from './meter.ts'
@@ -19,7 +19,7 @@ import { isKehikkoKey, kehikkoOf, placeKey, sortedParts, type Kehikko } from './
 import { readSpace, type SpaceStep } from './spaces.ts'
 import { PERSON_FRAME, cutOffs, cutOffWords, lastPrompt, midTurn, type CutOff } from './cutoff.ts'
 import { LABEL_CHARS, PROGRAM, WORDS, headOf, home, learnSession, learnedSession, recordFile, sessionName, type Active, type ActiveStatus, type Program, type Running, type State } from './program.ts'
-import { PLACE_TOKEN, assign, attach, born, byToken, follow, homeOf, isDetached, markSession, markSessions, note, projectRoot, readPlaces, readSettings, recordedIds, sighted, stayDetached, tokenFor, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
+import { PLACE_TOKEN, assign, attach, born, byToken, follow, homeOf, isDetached, markSession, markSessions, note, projectRoot, readPlaces, readSettings, recordedIds, sighted, stayDetached, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
 import { readKeptGuards, writeKeptGuards } from './restarted.ts'
 import { removeKit, sessionKit, sweepKits, writeUnguarded } from './skills.ts'
 import { WorkQueueLookup, askedProviders, type FindProviders } from './workQueue.ts'
@@ -618,8 +618,9 @@ export interface Run {
   /**
    * The decision its agent asked the person for (`needs-decision`) and they have not answered: an
    * Inbox item of its own, kept through the turns that follow — a module's report or another session's
-   * note typed in wakes it and it ends some other way. It goes when the person answers (types in the
-   * session, or sends a reply from the Inbox), when the agent asks a newer one, or when they dismiss it.
+   * note typed in wakes it and it ends some other way. It goes when the person answers (sends what they typed in
+   * the session, or a reply from the Inbox), when the agent asks a newer one, or when they dismiss it. Kept
+   * in the record too (`keepDecision`), where it outlives this run.
    */
   decision: (TurnEnd & { at: number }) | null
   /**
@@ -1072,6 +1073,8 @@ function rowPlace(entry: PlaceEntry | null): ActivityRow['place'] | undefined {
  *    off, or that failed, as its transcript says (cutoff.ts) — until the person moves the
  *    conversation on, which is a prompt typed in it after them. A dismissed one stays dismissed
  *    until another task is cut off (its `since` is the latest one's).
+ *  - **`<session>:decision`, needs you**: the decision its agent asked for and the person has not
+ *    answered (`decision`), the same item its run says while it has one.
  *  - **`resumed:<session>`, finished**: the conversation was working when a restart cut it off,
  *    and was woken in the background and told so — until the person has it on screen, or a day.
  */
@@ -1080,8 +1083,23 @@ export function recordRows(places: Places, projectPath: string, now: number): Ac
   for (const [id, entry] of Object.entries(places.sessions)) {
     if (entry.ignored) continue
     const at = placeEntryFor(places, id)
-    if (!at) continue
     const place = rowPlace(at)
+    /* Wherever it belongs, and to no place too: the question is the person's until they answer. */
+    if (entry.decision) {
+      const end = turnEnd({ told: { kind: DECISION_EVENT, label: entry.decision.text, choices: entry.decision.choices }, waking: null })
+      rows.push({
+        id: `${id}:decision`,
+        state: 'attention',
+        label: clip(end.label ?? '', ACTIVITY_LABEL),
+        ...(place ? { place } : {}),
+        since: entry.decision.at,
+        detail: clip(end.detail, ACTIVITY_DETAIL),
+        event: DECISION_EVENT,
+        question: turnQuestion(end, { module: ID, session: id })!,
+        project: projectPath,
+      })
+    }
+    if (!at) continue
     const title = entry.label.replace(/\s+/g, ' ').trim() || 'OpenCode session'
     const open = entry.cutOff?.open ?? []
     if (open.length > 0) {
@@ -1294,6 +1312,8 @@ export class Runs {
    * the background sessions of every epic and part of it are watched, not only those with a view.
    */
   private readonly projects = new Set<string>()
+  /** The tokens of those listed only for the person's answer to their question (`deliverySessions`). */
+  readonly answersOnly = new Set<string>()
   /** The asleep conversations last listed for delivery (`deliverySessions`), by session: where to resume each. */
   private readonly asleep = new Map<string, { projectPath: string; place: NamedPlace }>()
   /** The background sessions of those projects' places that no run here is a view of, by session (see `Unviewed`). */
@@ -1526,12 +1546,15 @@ export class Runs {
     if (!read.ok) return
     const edits = new Map<string, (entry: SessionEntry) => boolean>()
     for (const [id, entry] of Object.entries(read.value.sessions)) {
+      /* A conversation the program no longer has is asking nobody anything. */
+      if (entry.decision && !(await this.program.settled(projectPath, id, 0))) this.gone.add(id)
+      else this.gone.delete(id)
       if (entry.ignored || !placeEntryFor(read.value, id)) continue
       const since = entry.cutOff?.through ?? this.now() - FIRST_LOOK
       const owed = entry.cutOff?.open ?? []
       /* A "resumed after a restart" line still up: it goes once the person is in the conversation. */
       const resumedAt = entry.resumed && !entry.resumed.told ? Date.parse(entry.resumed.at) : Number.NaN
-      const pending = owed.length > 0 || Number.isFinite(resumedAt)
+      const pending = owed.length > 0 || Number.isFinite(resumedAt) || entry.decision !== undefined
       let fresh: CutOff[] = []
       const file = await recordFile(projectPath, id)
       if (file) {
@@ -1558,9 +1581,11 @@ export class Runs {
       const latest = open.reduce((most, one) => Math.max(most, one.at), 0)
       const dealt = open.length > 0 && this.engagedAfter(projectPath, id, latest, true)
       const told = Number.isFinite(resumedAt) && this.engagedAfter(projectPath, id, resumedAt, false)
+      /* Answered in the conversation, as its record says. */
+      const answered = entry.decision !== undefined && this.engagedAfter(projectPath, id, entry.decision.at, false, true)
       const next = { through: fresh.reduce((most, one) => Math.max(most, one.at), since), open: dealt ? [] : open }
       const same = JSON.stringify(next) === JSON.stringify(entry.cutOff ?? null)
-      if (same && !told) continue
+      if (same && !told && !answered) continue
       if (fresh.length) this.log(`opencode: ${id} — ${fresh.map((one) => one.summary).join('; ')}`)
       if (dealt) this.log(`opencode: ${id} was taken up by the person since it was cut off; its Inbox line goes`)
       if (told) this.log(`opencode: ${id} was taken up by the person since it was resumed; its Inbox line goes`)
@@ -1568,6 +1593,10 @@ export class Runs {
         let edited = false
         if (!same) {
           one.cutOff = next
+          edited = true
+        }
+        if (answered && one.decision?.at === entry.decision?.at) {
+          delete one.decision
           edited = true
         }
         if (told && one.resumed && !one.resumed.told) {
@@ -1596,10 +1625,12 @@ export class Runs {
    * typing into a terminal of this module that holds it; and, when `working` counts, it going to
    * work later than `ENGAGED_GRACE` after — as a run here, the sweep of what runs elsewhere or the
    * record says. What ends an Inbox line about the conversation that it was there to ask the person
-   * to look at.
+   * to look at. `sent`: only what
+   * they sent counts, as the program's record says; what they send in a terminal here is heard by `type`.
    */
-  engagedAfter(projectPath: string, id: string, since: number, working: boolean): boolean {
+  engagedAfter(projectPath: string, id: string, since: number, working: boolean, sent = false): boolean {
     if ((this.prompted.get(id) ?? Number.NEGATIVE_INFINITY) > since) return true
+    if (sent) return false
     for (const run of this.runs.values()) {
       if (run.what !== 'session') continue
       if (run.settled !== id && run.id !== id && run.joined?.session !== id) continue
@@ -1616,10 +1647,13 @@ export class Runs {
     return stated?.state === 'working' && stated.since > since + ENGAGED_GRACE
   }
 
+  /** The conversations with a kept question that the program no longer has (`readCutOffs`). */
+  private readonly gone = new Set<string>()
+
   /** The Inbox lines of a project's record, read again; said where they changed. */
   private recount(projectPath: string): void {
     const read = readPlaces(projectPath)
-    this.extras.set(projectPath, read.ok ? recordRows(read.value, projectPath, this.now()) : [])
+    this.extras.set(projectPath, read.ok ? recordRows(read.value, projectPath, this.now()).filter((row) => !row.id.endsWith(':decision') || !this.gone.has(row.id.slice(0, -9))) : [])
     this.changed()
   }
 
@@ -2006,6 +2040,7 @@ export class Runs {
       })
     }
     this.asleep.clear()
+    this.answersOnly.clear()
     const since = this.now() - ASLEEP_FOR
     for (const projectPath of this.projects) {
       const read = readPlaces(projectPath)
@@ -2014,9 +2049,11 @@ export class Runs {
       for (const [id, entry] of Object.entries(read.value.sessions)) {
         if (held.has(id) || !entry.token || entry.ignored) continue
         const used = Date.parse(entry.lastActive ?? entry.added)
-        if (!Number.isFinite(used) || used < since) continue
+        /* Used longer ago, and asking the person something: listed for their answer alone (`deliveryOf`). */
+        if (!Number.isFinite(used) || (used < since && !entry.decision)) continue
         const at = placeEntryFor(read.value, id)
         if (!at) continue
+        if (used < since) this.answersOnly.add(entry.token)
         this.asleep.set(id, { projectPath, place: placeOf(at) })
         const state = this.unviewed.get(id)?.state
         out.push({
@@ -2660,6 +2697,8 @@ export class Runs {
     const was = run.settled ?? run.id
     const continued = (await this.head(run.projectPath, was, running)) === now
     if (run.ended || now === run.settled) return
+    /* Switched: the question is the conversation's it left, whose record keeps it. */
+    if (run.settled && !continued) run.decision = null
     run.settled = now
     if (run.joined) run.joined = { ...run.joined, session: now }
     this.log(`opencode: the process behind ${run.id} is now on ${now} (${continued ? 'carried on from' : 'switched from'} ${was}) — recorded as its place's session`)
@@ -2953,6 +2992,8 @@ export class Runs {
     } else {
       note(run.projectPath, run.settled, { label, lastActive: known?.lastActive })
     }
+    /* Asked before the record held it. */
+    if (run.decision) this.keepDecision(run.projectPath, run.settled, run.decision)
     if (label && label !== run.label) {
       run.label = label
       for (const viewer of run.viewers) viewer.say({ label, session: run.settled })
@@ -3093,14 +3134,15 @@ export class Runs {
       if (at?.kehikko && 'key' in at.kehikko) place.kehikko = at.kehikko.key
       const entry = read.value.sessions[hit.id]
       const question = turnQuestion(end, { module: ID, session: hit.id })
-      /* A decision is its own item (`:decision`), kept through the turns that follow until the person is
-         in the conversation (`outlived`) or the agent asks a newer one; how a later turn ended is the other. */
-      const decided = end.event === DECISION_EVENT
-      const key = decided ? `${hit.id}:decision` : hit.id
-      if (decided) this.toldAdopted.delete(hit.id)
-      this.toldAdopted.delete(key)
-      this.toldAdopted.set(key, {
-        id: key,
+      /* A decision is its own item (`:decision`), kept in the record through the turns that follow until the
+         person answers (`keepDecision`) or the agent asks a newer one; how a later turn ended is the other. */
+      this.toldAdopted.delete(hit.id)
+      if (end.event === DECISION_EVENT) {
+        this.keepDecision(projectPath, hit.id, { ...end, at: this.now() })
+        return toldReply({ kind: told.kind, label: end.label ?? words }, false)
+      }
+      this.toldAdopted.set(hit.id, {
+        id: hit.id,
         state: end.state,
         label: clip((end.label ?? entry?.label ?? '').replace(/\s+/g, ' ').trim() || 'OpenCode session', ACTIVITY_LABEL),
         ...(Object.keys(place).length > 0 ? { place } : {}),
@@ -3255,7 +3297,10 @@ export class Runs {
     if (event === 'Stop') {
       const told = run.told && (TURN_KINDS as readonly string[]).includes(run.told.event) ? { kind: run.told.event as TurnKind, label: run.told.label, ...(run.told.choices ? { choices: run.told.choices } : {}) } : null
       run.turnEnd = turnEnd({ told, waking: null, folder: run.cwd || run.projectPath })
-      if (run.turnEnd.event === DECISION_EVENT) run.decision = { ...run.turnEnd, at: this.now() }
+      if (run.turnEnd.event === DECISION_EVENT) {
+        run.decision = { ...run.turnEnd, at: this.now() }
+        if (run.settled) this.keepDecision(run.projectPath, run.settled, run.decision)
+      }
       run.told = null
       run.reminder.ended(this.now(), run.turnEnd.event === STALLED_EVENT)
     }
@@ -3412,8 +3457,10 @@ export class Runs {
    * host never closes it on its own. Going to work counts where the record is kept (`readCutOffs`).
    */
   private outlived(row: ActivityRow): boolean {
+    /* A question: a key is not an answer, sending is. */
+    const sent = row.id.endsWith(':decision')
     const session = row.id.startsWith('cut-off:') ? row.id.slice(8) : row.id.startsWith('resumed:') ? row.id.slice(8) : row.id.endsWith(':decision') ? row.id.slice(0, -9) : row.state === 'attention' && !row.id.includes(':') ? row.id : null
-    return session !== null && this.engagedAfter(row.project, session, row.since, false)
+    return session !== null && this.engagedAfter(row.project, session, row.since, false, sent)
   }
 
   /**
@@ -3563,7 +3610,7 @@ export class Runs {
       run.typedAt = run.stirredAt
       /* What is at its prompt now, counted: what Compact and Clear wait on (see `readiness`). */
       const before = run.what === 'session' ? this.readiness(run) : null
-      run.prompt = promptAfter(run.prompt, data, this.now())
+      run.prompt = promptAfter(run.prompt, data, this.now(), this.program.escapedEnter)
       if (run.what === 'session' && this.readiness(run) !== before) void this.meter(run)
       /* The program reports a question being asked and never one being
          answered (program.ts). A person typing into a session that was
@@ -3575,17 +3622,33 @@ export class Runs {
         run.prompt = { chars: 0, sentAt: this.now() }
         this.become(run, 'working')
       }
-      /* The person sent what they typed: the decision it was waiting on them for is answered. */
-      if (data.includes('\r')) this.answered(run)
+      /* The person sent what they typed, to the prompt: the decision it was waiting on them for is answered. */
+      if (run.prompt.sent) this.answered(run)
     }
     run.pty.write(data)
   }
 
-  /** The person answered the session: the decision it was waiting on goes. */
+  /** The person answered the session: the decision it was waiting on goes, here and in the record. */
   private answered(run: Run): void {
-    if (!run.decision) return
     run.decision = null
-    this.changed()
+    if (run.settled) this.keepDecision(run.projectPath, run.settled, null)
+    else this.changed()
+  }
+
+  /**
+   * Keep a conversation's question in its record (`decision`), or take it away (null): from there it
+   * is said when no run of it is (put away, after a restart). Nothing is started or typed for it.
+   */
+  private keepDecision(projectPath: string, id: string, decision: (TurnEnd & { at: number }) | null): void {
+    const kept: KeptDecision | null = decision?.asks ? { at: decision.at, text: decision.asks.text, choices: [...decision.asks.choices] } : null
+    const written = markSession(projectPath, id, (entry) => {
+      if (JSON.stringify(entry.decision ?? null) === JSON.stringify(kept)) return false
+      if (kept) entry.decision = kept
+      else delete entry.decision
+      return true
+    })
+    if (!written.ok) this.log(`opencode: ${written.error}`)
+    this.recount(projectPath)
   }
 
   /**
@@ -3772,8 +3835,16 @@ export function keptProjects(runs: Pick<Runs, 'know'>, options: Partial<Omit<Kno
  * it asks when the host knocks (`agent.delivery`), when a session is first listed, and every few minutes as a
  * safety. `sessions` is the runs' own list; the conformance test hands it one session to watch the loop idle.
  */
-export function deliveryOf(runs: Runs, log: (line: string) => void = () => {}, sessions: () => DeliverySession[] = () => runs.deliverySessions()) {
-  return messageDelivery({ module: 'kehikot.opencode', queues: false, sessions, type: (key, text) => runs.deliver(key, text), resume: (key, text) => runs.resumeFor(key, text), log })
+export function deliveryOf(runs: Runs, log: (line: string) => void = () => {}, sessions: () => DeliverySession[] = () => runs.deliverySessions(), ask: typeof askHost = askHost) {
+  /* As delivery asks by itself, except for a conversation listed only for its question (`answersOnly`):
+     what waits for that one is the person's own word to it, and nobody else's wakes it. */
+  const read = async (token: string, unread: boolean) => {
+    const asked = await ask('messages.read', unread ? { token, unread: true, limit: DELIVER_MOST } : { token, limit: LIMITS.MESSAGES_READ }, { module: 'kehikot.opencode' })
+    if (unread || !asked.ok || !runs.answersOnly.has(token)) return asked
+    const messages = wakeMessages(asked.data).filter((one) => isPersonMessage(one) && one.to.session)
+    return { ...asked, data: { ...asked.data, messages, unread: messages.length } }
+  }
+  return messageDelivery({ module: 'kehikot.opencode', queues: false, sessions, read, type: (key, text) => runs.deliver(key, text), resume: (key, text) => runs.resumeFor(key, text), log })
 }
 
 export function theRuns(log: (line: string) => void = () => {}): Runs {

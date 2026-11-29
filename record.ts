@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 
-import { KEHIKOT_DIR, kehikotDir, moduleDir, moduleFile, within } from 'kehikot-module-protocol'
+import { KEHIKOT_DIR, kehikotDir, messageChoicesSchema, moduleDir, moduleFile, within } from 'kehikot-module-protocol'
 
 import type { CutOff } from './cutoff.ts'
 import { DEFAULTS, settingsOf, type Settings } from './settings.ts'
@@ -217,10 +217,23 @@ export interface SessionEntry {
    */
   cutOff?: { through: number; open: CutOff[] }
   /**
+   * The decision its agent asked the person for and they have not answered: what its Inbox item is
+   * made of (`recordRows` in live.ts), kept while the conversation is put away and after a restart.
+   * `at` is the item's `since`: a dismissed one stays dismissed. Gone once the person answers.
+   */
+  decision?: KeptDecision
+  /**
    * A restart cut it off mid-turn and the person's setting says to carry on: the next time its place
    * is opened it is resumed with this module's one sentence (`RESUME_LINE`), once.
    */
   resumeLine?: boolean
+}
+
+/** A question as it is kept: when it was asked, its whole text and its choices. */
+export interface KeptDecision {
+  at: number
+  text: string
+  choices: string[]
 }
 
 export interface Places {
@@ -419,6 +432,11 @@ export function follow(projectPath: string | null | undefined, from: string, to:
     const now = places.sessions[to]!
     if (was?.home && !now.home) now.home = was.home
     if (was?.token && !now.token) now.token = was.token
+    /* Its question too: asked by the conversation, not by the step behind it. */
+    if (was?.decision) {
+      now.decision ??= was.decision
+      delete was.decision
+    }
     /* One token, one conversation: the step behind it gives it up. */
     if (was?.token && now.token === was.token) delete was.token
   })
@@ -671,6 +689,7 @@ function describe(places: Places, id: string, about: { label?: string; lastActiv
     ...(was?.stated ? { stated: was.stated } : {}),
     ...(was?.resumed ? { resumed: was.resumed } : {}),
     ...(was?.cutOff ? { cutOff: was.cutOff } : {}),
+    ...(was?.decision ? { decision: was.decision } : {}),
   }
 }
 
@@ -828,10 +847,12 @@ function tidy(raw: unknown): Places {
         stated?: { state?: unknown; since?: unknown }
         resumed?: { at?: unknown; told?: unknown }
         cutOff?: { through?: unknown; open?: unknown }
+        decision?: { at?: unknown; text?: unknown; choices?: unknown }
         resumeLine?: unknown
       }
       const via = entry.seen?.via
       const cut = cutOffOf(entry.cutOff)
+      const decision = decisionOf(entry.decision)
       out.sessions[id] = {
         added: typeof entry.added === 'string' ? entry.added : '',
         label: typeof entry.label === 'string' ? entry.label.slice(0, 200) : '',
@@ -850,11 +871,19 @@ function tidy(raw: unknown): Places {
           : {}),
         ...(typeof entry.resumed?.at === 'string' ? { resumed: { at: entry.resumed.at, ...(entry.resumed.told === true ? { told: true } : {}) } } : {}),
         ...(cut ? { cutOff: cut } : {}),
+        ...(decision ? { decision } : {}),
         ...(entry.resumeLine === true ? { resumeLine: true } : {}),
       }
     }
   }
   return out
+}
+
+/** A kept question as read back, or null for anything that is not one. */
+function decisionOf(raw: { at?: unknown; text?: unknown; choices?: unknown } | undefined): KeptDecision | null {
+  if (!raw || typeof raw.at !== 'number' || !Number.isSafeInteger(raw.at) || raw.at < 0 || typeof raw.text !== 'string' || !raw.text.trim()) return null
+  const choices = messageChoicesSchema.safeParse(raw.choices)
+  return { at: raw.at, text: raw.text.slice(0, 1000), choices: choices.success ? choices.data : [] }
 }
 
 /** A cut-off mark as read back, or null for anything that is not one. At most eight tasks are kept open. */

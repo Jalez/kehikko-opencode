@@ -209,7 +209,8 @@ say it again, and `read_messages` keeps it as history.
   chord, so a message never steers a turn.
 - **Waiting for an answer on screen, or with something typed and unsent**: never typed into; it waits.
 - **Put away, or not open since a restart**: a conversation of this module's with a place, used in
-  the last day, is resumed here with no viewer and the messages typed in as its first prompt once it
+  the last day (asking you something, however long ago: then by your own answer to it and nothing
+  else), is resumed here with no viewer and the messages typed in as its first prompt once it
   is at its prompt. At most one resume per conversation per 10 minutes and 3 conversations per 10
   minutes. Never one open in another process.
 - Never for a message to the whole project (one waiting rides along with a delivery), never its own,

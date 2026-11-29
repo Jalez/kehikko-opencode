@@ -163,6 +163,8 @@ export interface Program {
   explain(output: string, exitCode: number, ran: string, env?: NodeJS.ProcessEnv): string
   environment(env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv
   signal(event: string): State | null
+  /** Enter right after a backslash is a new line of the prompt and sends nothing. Absent: it sends. */
+  escapedEnter?: true
   active(file: string, env?: NodeJS.ProcessEnv): Promise<Running>
 }
 
