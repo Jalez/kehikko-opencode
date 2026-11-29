@@ -183,6 +183,14 @@ describe('a skill written for Claude Code, said for OpenCode', () => {
     expect(said.text).not.toContain('CLAUDE_SESSION_ID')
   })
 
+  test('a quoted description is what it says, its escapes read', () => {
+    const front = (description: string) => `---\nname: walk\ndescription: ${description}\n---\nGo.\n`
+    expect(forOpenCode(front('"Say \\"go\\" in C:\\\\x"'), 'walk').description).toBe('Say "go" in C:\\x')
+    expect(forOpenCode(front("'it''s here'"), 'walk').description).toBe("it's here")
+    /* Not JSON after all: as it is between the quotes. */
+    expect(forOpenCode(front('"a \\q b"'), 'walk').description).toBe('a \\q b')
+  })
+
   test('a skill with none of that is the same text under OpenCode’s front matter', () => {
     expect(forOpenCode(text('journey', 'Read the steps.'), 'journey')).toEqual({ name: 'journey', description: 'journey skill', implicit: true, text: '---\nname: journey\ndescription: "journey skill"\n---\nRead the steps.\n' })
   })

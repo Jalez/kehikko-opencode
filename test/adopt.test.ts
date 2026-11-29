@@ -130,6 +130,13 @@ describe('bring: a compare-and-set of one conversation’s place', () => {
     expect(JSON.stringify(readPlaces(dir))).toBe(before)
   })
 
+  test('a move made while OpenCode is asked is not overwritten', async () => {
+    const dir = project()
+    const { given } = needs([])
+    const racing = async () => (assign(dir, named(ELSE), A), [rec(A, 'x', 1, { folder: dir })])
+    expect(await bring({ project: dir, session: A, to: THERE, from: null }, { ...given, program: { ...given.program, sessions: racing } })).toMatchObject({ outcome: 'elsewhere', place: ELSE })
+  })
+
   test('undo: `to: null, from: <place>` takes it back off, and only while it is still there', async () => {
     const dir = project()
     const { given } = needs([rec(A, 'x', 1)])
@@ -148,6 +155,21 @@ describe('bring: a compare-and-set of one conversation’s place', () => {
     const { given, rehomed } = needs([rec(A, 'x', 1)], { held: [A] })
     expect(await bring({ project: dir, session: A, to: THERE, from: null }, given)).toMatchObject({ outcome: 'brought', resumed: true })
     expect(rehomed).toEqual([{ session: A, place: named(THERE) }])
+  })
+
+  test('the handle `start` answered stands for the conversation it started', async () => {
+    const dir = project()
+    const { given } = needs([rec(A, 'x', 1, { folder: dir })])
+    const said = await bring({ project: dir, session: '77777777-7777-4777-8777-777777777777', to: THERE, from: null }, { ...given, sessionOf: () => A })
+    expect(said).toMatchObject({ outcome: 'brought', place: THERE })
+  })
+
+  test('a reason is clipped to what the host reads', async () => {
+    const { given } = needs([])
+    const said = await bring({ project: `/${'x'.repeat(900)}`, session: A, to: THERE, from: null }, given)
+    expect(said.outcome).toBe('declined')
+    expect(conversationsBringResult.safeParse(said).success).toBe(true)
+    expect(said.why.length).toBeLessThanOrEqual(400)
   })
 
   test('an id OpenCode has no conversation by in this project, or not an id, is `no-such-session`', async () => {
@@ -262,7 +284,7 @@ describe('start: a new conversation fed the brief, the way a place starts one', 
       ptys.push(pty)
       return pty
     } })
-    return { runs, ptys, names: (dir: string) => held.set(dir, [{ id: C, label: 'Adopt !7', lastActive: 5 }]) }
+    return { runs, ptys, names: (dir: string) => held.set(dir, [{ id: C, label: 'Adopt !7 and carry on', firstPrompt: 'Adopt !7 and carry on', lastActive: 5 }]) }
   }
 
   test('OpenCode is started with the brief as its first prompt, last; the id it names is answered, and the conversation is filed under the place', async () => {
@@ -278,6 +300,13 @@ describe('start: a new conversation fed the brief, the way a place starts one', 
     expect(await started).toEqual({ ok: true, session: C })
     const read = readPlaces(dir)
     expect(read.ok && read.value.sessions[C]?.home).toBe(placeKey(named(THERE)))
+    /* Its title is its label, kept over its first prompt, the brief, until OpenCode gives it one of its own. */
+    expect(read.ok && read.value.sessions[C]?.label).toBe('Adopt')
+    await w.runs.settle(w.runs.find(C)!)
+    expect(w.runs.find(C)!.label).toBe('Adopt')
+    expect(w.runs.titled(C, { label: 'Own title', firstPrompt: 'Adopt !7 and carry on' })).toBe('Own title')
+    /* The handle `start` answered is its run's id, and stands for the conversation. */
+    expect(w.runs.sessionOf(B)).toBe(C)
     expect(w.runs.taskView(C)).toMatchObject({ projectPath: dir, place: { epic: 'thesis', parts: ['methods'] } })
   })
 

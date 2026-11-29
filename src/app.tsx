@@ -8,7 +8,7 @@ import { AgentTile, Cover, coverFor, useFocus, useHost, useServerStanding, useTi
 import type { Listing } from '../doors.ts'
 import type { Command, Elsewhere } from '../live.ts'
 import type { Context } from '../meter.ts'
-import { ID, NOTICES } from '../manifest.ts'
+import { ID, NOTICES } from '../ids.ts'
 import type { State } from '../program.ts'
 import { api as realApi, type Api } from './api.ts'
 import { NoConversationBar } from './view/bar.tsx'
@@ -736,10 +736,12 @@ export function Sessions({
      the kehikko's any more. Asked when the containers change, and said in one line with a restart. */
   const [doorsNow, setDoorsNow] = useState<{ session: string; added: string[]; removed: string[] } | null>(null)
   const viewed = view?.session ?? null
-  const seenContainers = useRef(containers)
+  const seenContainers = useRef('')
   useEffect(() => {
-    if (seenContainers.current === containers) return
-    seenContainers.current = containers
+    /* Asked as well when a session comes on screen: its doors may have changed while another was. */
+    const key = `${containers}|${viewed ?? ''}`
+    if (seenContainers.current === key) return
+    seenContainers.current = key
     if (!viewed || !api.doors) return
     let live = true
     void api

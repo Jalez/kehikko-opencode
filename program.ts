@@ -605,6 +605,9 @@ export function learnSession(opened: string, session: string): void {
   while (LEARNED.size > 1024) LEARNED.delete(LEARNED.keys().next().value!)
 }
 
+/** The conversation a run's own id was said to be (`learnSession`), or null. */
+export const learnedSession = (opened: string): string | null => LEARNED.get(opened) ?? null
+
 /** Whether OpenCode's database holds a session by this id (any folder). */
 async function exists(id: string): Promise<boolean> {
   if (!SESSION_ID.test(id)) return false

@@ -1,5 +1,6 @@
 import {
   CONVERSATION_MATCHES,
+  LIMITS,
   agentTaskStartParams,
   conversationsBringParams,
   conversationsFindParams,
@@ -71,6 +72,8 @@ export interface AdoptNeeds {
   program: Pick<Program, 'name' | 'isId' | 'sessions' | 'find' | 'supports' | 'active'> & Partial<Pick<Program, 'newId'>>
   /** Whether this process holds the terminal of a conversation now. */
   holds(session: string): boolean
+  /** The conversation an id stands for, when it is a handle `start` answered (`Runs.sessionOf`). */
+  sessionOf?(asked: string): string
   /** A held conversation gains a place at once (`Runs.rehome`); false when none is held. */
   rehome(session: string, place: NamedPlace | null): boolean
   /** The record changed under a project: the page and the lists are told (`Runs.told`). */
@@ -188,11 +191,12 @@ async function runningNow(needs: AdoptNeeds): Promise<Set<string>> {
 
 /** `POST bring`: file one conversation under `to`, only if it is under `from` now. */
 export async function bring(asked: { project: string; session: string; to: ConversationPlace | null; from: ConversationPlace | null }, needs: AdoptNeeds): Promise<ConversationsBringResult> {
-  const result = (outcome: ConversationsBringResult['outcome'], more: Partial<ConversationsBringResult> = {}): ConversationsBringResult => ({ outcome, place: null, resumed: false, why: '', ...more })
+  const result = (outcome: ConversationsBringResult['outcome'], more: Partial<ConversationsBringResult> = {}): ConversationsBringResult => ({ outcome, place: null, resumed: false, ...more, why: (more.why ?? '').slice(0, LIMITS.REASON) })
   const root = projectRoot(asked.project)
   if (!root.ok) return result('declined', { why: root.error })
   const project = root.value
-  const session = asked.session
+  /* A handle `start` answered (protocol 2.99.0) stands for the conversation it started. */
+  const session = needs.sessionOf?.(asked.session) ?? asked.session
   if (!needs.program.isId(session)) return result('no-such-session', { why: `That is not an ${needs.program.name} conversation’s id.` })
   const read = readPlaces(project)
   if (!read.ok) return result('declined', { why: read.error })

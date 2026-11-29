@@ -149,6 +149,23 @@ afterEach(() => {
   resetServerStanding()
 })
 
+describe('the doors of the conversation on screen', () => {
+  test('are asked again when another conversation comes on screen, with the containers as they were', async () => {
+    const s = server({ [KEY(['methods'])]: [row('a')], [KEY(['results'])]: [row('b')] })
+    const seen: string[] = []
+    s.api.doors = async (session) => (seen.push(session), { added: session === 'b' ? ['notes'] : [], removed: [] })
+    const { container, rerender } = render(<Sessions theme="dark" at={at(['methods'])} api={s.api} containers="kehikot.notes" />)
+    await flush()
+    await flush()
+    expect(container.querySelector('[data-doors]')).toBeNull()
+    rerender(<Sessions theme="dark" at={at(['results'])} api={s.api} containers="kehikot.notes" />)
+    await flush()
+    await flush()
+    expect(seen).toEqual(['a', 'b'])
+    expect(container.querySelector('[data-doors]')?.textContent).toContain('notes')
+  })
+})
+
 describe('opening the module on a place', () => {
   test('no session there: a new one opens at once, with no question', async () => {
     const s = server()
@@ -811,7 +828,7 @@ describe('a session that is already running somewhere else', () => {
     expect(rows[0]?.textContent).toContain('Leave it')
     expect(rows[1]?.textContent).toContain('Open it here anyway')
     /* What a copy means is beside the word, before it is chosen. */
-    expect(rows[1]?.textContent).toContain('offers to retry once it is closed there, or to fork it')
+    expect(rows[1]?.textContent).toContain('keeps no lock on a conversation')
     /* The keyboard starts on the answer that starts nothing. */
     expect(question.querySelector('[aria-selected="true"]')?.getAttribute('data-row')).toBe('leave')
     expect(document.activeElement).toBe(question)

@@ -274,8 +274,9 @@ describe('the words for a session that is open somewhere else', () => {
     expect(LEAVE.word).toBe('Leave it')
     expect(LEAVE.means).toContain('the other process is not touched')
     expect(COPY.word).toBe('Open it here anyway')
-    expect(COPY.means).toContain('open in another app')
-    expect(COPY.means).toContain('fork')
+    /* Said of this program, and not of Codex, which refuses a second process and offers a fork. */
+    expect(COPY.means).toContain('keeps no lock')
+    expect(COPY.means).not.toMatch(/fork|another app/)
   })
 
   test('a session on screen says what it is when it is not simply this module’s own', () => {

@@ -11,14 +11,14 @@ import { RESUME_WINDOW_MS, cutOffByRestart, keepsCutOffMark, restartOf, resumeLi
 import type { RunSockets } from 'kehikot-module-protocol/run'
 import { messageDelivery, mintTicket, pasted, sameTicket, watchKnownProjects, type DeliverySession, type KnownProjects, type KnownProjectsOptions, startingHost } from 'kehikot-module-protocol/serve'
 import type { DeliveryState } from 'kehikot-module-protocol'
-import { RESEARCH_COMPLETE_EVENT, STALLED_EVENT, TURN_EVENTS, TURN_KINDS, TURN_REMINDER, toldReply, turnEnd, turnQuestion, turnReminder, type ActivityQuestion, type TurnEnd, type TurnKind, type TurnReminder } from 'kehikot-module-protocol'
+import { DECISION_EVENT, RESEARCH_COMPLETE_EVENT, STALLED_EVENT, TURN_EVENTS, TURN_KINDS, TURN_REMINDER, toldReply, turnEnd, turnQuestion, turnReminder, type ActivityQuestion, type TurnEnd, type TurnKind, type TurnReminder } from 'kehikot-module-protocol'
 
 import { emptyPrompt, promptAfter, typedByPerson, type Prompt } from './input.ts'
 import { Gauges, contextOf, type Context, type Reported } from './meter.ts'
 import { isKehikkoKey, kehikkoOf, placeKey, sortedParts, type Kehikko } from './place.ts'
 import { readSpace, type SpaceStep } from './spaces.ts'
-import { cutOffs, cutOffWords, lastPrompt, midTurn, type CutOff } from './cutoff.ts'
-import { PROGRAM, WORDS, headOf, home, learnSession, recordFile, sessionName, type Active, type ActiveStatus, type Program, type Running, type State } from './program.ts'
+import { PERSON_FRAME, cutOffs, cutOffWords, lastPrompt, midTurn, type CutOff } from './cutoff.ts'
+import { LABEL_CHARS, PROGRAM, WORDS, headOf, home, learnSession, learnedSession, recordFile, sessionName, type Active, type ActiveStatus, type Program, type Running, type State } from './program.ts'
 import { PLACE_TOKEN, assign, attach, born, byToken, follow, homeOf, isDetached, markSession, markSessions, note, projectRoot, readPlaces, readSettings, recordedIds, sighted, stayDetached, tokenFor, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
 import { readKeptGuards, writeKeptGuards } from './restarted.ts'
 import { removeKit, sessionKit, sweepKits, writeUnguarded } from './skills.ts'
@@ -129,8 +129,7 @@ import { ID } from './manifest.ts'
  * OpenCode app — is asked about before every resume (`active` in program.ts:
  * which `opencode` process was started on the conversation). Open elsewhere, nothing
  * is started and the page asks; only a person's "open it here anyway" resumes
- * it, and OpenCode itself then says the conversation is open in another app and
- * offers to retry or fork it. When the program cannot be asked, it is resumed
+ * it, and OpenCode, which keeps no lock on one, then has it open twice. When the program cannot be asked, it is resumed
  * as before, and that is SAID. Nothing here stops, signals or takes over a
  * process this module did not start.
  *
@@ -617,6 +616,13 @@ export interface Run {
    */
   turnEnd: TurnEnd | null
   /**
+   * The decision its agent asked the person for (`needs-decision`) and they have not answered: an
+   * Inbox item of its own, kept through the turns that follow — a module's report or another session's
+   * note typed in wakes it and it ends some other way. It goes when the person answers (types in the
+   * session, or sends a reply from the Inbox), when the agent asks a newer one, or when they dismiss it.
+   */
+  decision: (TurnEnd & { at: number }) | null
+  /**
    * What the reminder after a stall needs (protocol 2.56.0, `turnReminder`): when its turn ended and
    * how, what the person typed or sent since, and whether it was already reminded (`remindStalls`).
    */
@@ -930,11 +936,29 @@ export function activityRows(runs: Iterable<Run>, project: string | null = null,
         project: run.projectPath,
       })
     }
+    /* How its last turn ended (protocol 2.55.0), once it has: a finished session's item is this. */
+    const end = run.state === 'finished' ? endOf(run) : null
+    /* A decision it asked for and the person has not answered (`decision`): an item of its own, kept
+       whatever its later turns ended with, and while it works on one. */
+    if (run.decision) {
+      const question = turnQuestion(run.decision, { module: ID, session: run.settled ?? run.id })
+      rows.push({
+        id: `${run.settled ?? run.id}:decision`,
+        state: 'attention',
+        label: clip(run.decision.label ?? '', ACTIVITY_LABEL),
+        ...(Object.keys(place).length > 0 ? { place: { ...place, ...(place.parts ? { parts: [...place.parts] } : {}) } } : {}),
+        since: run.decision.at,
+        detail: clip(run.decision.detail, ACTIVITY_DETAIL),
+        event: DECISION_EVENT,
+        ...(question && run.settled ? { question } : {}),
+        project: run.projectPath,
+      })
+      /* The turn that asked it: that item is the decision's, said once. */
+      if (end?.event === DECISION_EVENT) continue
+    }
     if (!run.state) continue
     /* A question the person has already seen, or a conversation with no turn yet, is no Inbox line. */
     if (run.state === 'needs-you' && !needsYou(run)) continue
-    /* How its last turn ended (protocol 2.55.0), once it has: a finished session's item is this. */
-    const end = run.state === 'finished' ? endOf(run) : null
     const state = end ? end.state : ACTIVITY_STATE[run.state]
     const detail = end ? end.detail : run.state === 'needs-you' ? 'waiting for you: a permission or an answer' : 'working'
     /* A decision, answered from the Inbox (protocol 2.55.0): only for a conversation with an id the
@@ -2035,6 +2059,8 @@ export class Runs {
     setTimeout(() => {
       if (!run.ended) run.pty.write('\r')
     }, ENTER_AFTER).unref?.()
+    /* A reply the person sent from the Inbox answers it; a module's or another session's note does not. */
+    if (text.includes(PERSON_FRAME)) this.answered(run)
     this.log(`opencode: a message came for ${run.settled ?? run.id}, ${state === 'idle' ? 'idle at its prompt' : 'working'}; typed into it`)
     return true
   }
@@ -2101,6 +2127,31 @@ export class Runs {
     return false
   }
 
+  /** The titles of the tasks started here, by conversation (`entitle`). */
+  private readonly titles = new Map<string, string>()
+
+  /** A conversation's label: its program's, except that a task's title stands before its first prompt, the brief. */
+  titled(session: string, known: { label: string; firstPrompt?: string } | undefined): string {
+    const given = this.titles.get(session)
+    return given && (!known?.label || known.label === known.firstPrompt) ? given : (known?.label ?? '')
+  }
+
+  /** A task's title as its conversation's label, until its program gives it one of its own. */
+  private entitle(run: Run, title: string): void {
+    const said = title.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, LABEL_CHARS)
+    if (!said || !run.settled) return
+    const session = run.settled
+    this.titles.set(session, said)
+    while (this.titles.size > 256) this.titles.delete(this.titles.keys().next().value!)
+    run.label = said
+    markSession(run.projectPath, session, (entry) => {
+      if (entry.label === said) return false
+      entry.label = said
+      return true
+    })
+    this.changed()
+  }
+
   /**
    * A new conversation for one of Kehikot's own tasks (protocol 2.88.0, `agent.tasks`): started the
    * way a place starts one (`start`), with no viewer, filed under `place` once OpenCode names it
@@ -2128,7 +2179,10 @@ export class Runs {
     this.log(`opencode: started ${run.id} in ${root.value} for a task of Kehikot's${title ? ` (${title.slice(0, 80)})` : ''}`)
     for (let tries = Math.ceil((this.options.taskWait ?? TASK_WAIT) / TASK_EVERY); tries > 0 && !run.ended; tries -= 1) {
       if (!run.settled) await this.settle(run).catch(() => {})
-      if (run.settled) return { ok: true, session: run.settled }
+      if (run.settled) {
+        this.entitle(run, title)
+        return { ok: true, session: run.settled }
+      }
       await new Promise((done) => setTimeout(done, TASK_EVERY))
     }
     if (run.ended) return { ok: false, why: `${this.program.name} ended before it started the conversation.` }
@@ -2172,6 +2226,14 @@ export class Runs {
       if (run.what === 'session' && (run.id === id || run.settled === id)) return run
     }
     return null
+  }
+
+  /**
+   * The conversation an id stands for: the handle `start` answered (protocol 2.99.0) is its run's own
+   * id, and the conversation's is the one its program gave it. Any other id is itself.
+   */
+  sessionOf(asked: string): string {
+    return this.find(asked)?.settled ?? learnedSession(asked) ?? asked
   }
 
   /** The sessions running now, oldest first. */
@@ -2492,7 +2554,8 @@ export class Runs {
     const now = await (this.options.doors ?? hostDoors)({ projectPath: run.projectPath, projectId: run.projectId, token: run.token, kehikko }).catch(() => null)
     if (!now) return null
     const had = new Set(run.doors.map((door) => door.name))
-    const has = new Set(now.map((door) => door.name))
+    /* As a session would be given them now: with this module's own (`start`). */
+    const has = new Set((withOwnDoor(now, this.host(), run.token) ?? now).map((door) => door.name))
     return { added: [...has].filter((name) => !had.has(name)), removed: [...had].filter((name) => !has.has(name)) }
   }
 
@@ -2760,6 +2823,7 @@ export class Runs {
       state: null,
       told: null,
       turnEnd: null,
+      decision: null,
       reminder: turnReminder(),
       agents: new Map(),
       found: [],
@@ -2879,7 +2943,7 @@ export class Runs {
     }
     run.asked += 1
     const known = (await this.program.sessions(run.projectPath, [run.settled])).find((one) => one.id === run.settled)
-    const label = known?.label ?? ''
+    const label = this.titled(run.settled, known)
     if (run.place) {
       /* Started here: it belongs here from its first moment, with its token. */
       const written = born(run.projectPath, run.place, run.settled, run.token, { label, lastActive: known?.lastActive })
@@ -3029,9 +3093,14 @@ export class Runs {
       if (at?.kehikko && 'key' in at.kehikko) place.kehikko = at.kehikko.key
       const entry = read.value.sessions[hit.id]
       const question = turnQuestion(end, { module: ID, session: hit.id })
-      this.toldAdopted.delete(hit.id)
-      this.toldAdopted.set(hit.id, {
-        id: hit.id,
+      /* A decision is its own item (`:decision`), kept through the turns that follow until the person is
+         in the conversation (`outlived`) or the agent asks a newer one; how a later turn ended is the other. */
+      const decided = end.event === DECISION_EVENT
+      const key = decided ? `${hit.id}:decision` : hit.id
+      if (decided) this.toldAdopted.delete(hit.id)
+      this.toldAdopted.delete(key)
+      this.toldAdopted.set(key, {
+        id: key,
         state: end.state,
         label: clip((end.label ?? entry?.label ?? '').replace(/\s+/g, ' ').trim() || 'OpenCode session', ACTIVITY_LABEL),
         ...(Object.keys(place).length > 0 ? { place } : {}),
@@ -3186,6 +3255,7 @@ export class Runs {
     if (event === 'Stop') {
       const told = run.told && (TURN_KINDS as readonly string[]).includes(run.told.event) ? { kind: run.told.event as TurnKind, label: run.told.label, ...(run.told.choices ? { choices: run.told.choices } : {}) } : null
       run.turnEnd = turnEnd({ told, waking: null, folder: run.cwd || run.projectPath })
+      if (run.turnEnd.event === DECISION_EVENT) run.decision = { ...run.turnEnd, at: this.now() }
       run.told = null
       run.reminder.ended(this.now(), run.turnEnd.event === STALLED_EVENT)
     }
@@ -3342,7 +3412,7 @@ export class Runs {
    * host never closes it on its own. Going to work counts where the record is kept (`readCutOffs`).
    */
   private outlived(row: ActivityRow): boolean {
-    const session = row.id.startsWith('cut-off:') ? row.id.slice(8) : row.id.startsWith('resumed:') ? row.id.slice(8) : row.state === 'attention' && !row.id.includes(':') ? row.id : null
+    const session = row.id.startsWith('cut-off:') ? row.id.slice(8) : row.id.startsWith('resumed:') ? row.id.slice(8) : row.id.endsWith(':decision') ? row.id.slice(0, -9) : row.state === 'attention' && !row.id.includes(':') ? row.id : null
     return session !== null && this.engagedAfter(row.project, session, row.since, false)
   }
 
@@ -3505,8 +3575,17 @@ export class Runs {
         run.prompt = { chars: 0, sentAt: this.now() }
         this.become(run, 'working')
       }
+      /* The person sent what they typed: the decision it was waiting on them for is answered. */
+      if (data.includes('\r')) this.answered(run)
     }
     run.pty.write(data)
+  }
+
+  /** The person answered the session: the decision it was waiting on goes. */
+  private answered(run: Run): void {
+    if (!run.decision) return
+    run.decision = null
+    this.changed()
   }
 
   /**
@@ -3567,6 +3646,7 @@ export class Runs {
       state: null,
       told: null,
       turnEnd: null,
+      decision: null,
       reminder: turnReminder(),
       agents: new Map(),
       found: [],
