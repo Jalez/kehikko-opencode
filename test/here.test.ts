@@ -139,7 +139,7 @@ describe('which conversation the door believes', () => {
     const elsewhere = dir()
     m.runsIn(A, elsewhere)
     expect(await here(A, '', m.needs)).toBe(
-      `${SAID} This conversation runs in ${elsewhere}, which is not a project in Kehikot, so nothing was assigned. Open that folder as a project, or type /kehikot-here in a conversation started in one.`,
+      `${SAID} This conversation runs in ${elsewhere}, which is not a project in Kehikot, so nothing was assigned. Open that folder as a project, or type /kehikot-here in a conversation started in one. To message a project from here, use the kehikko door: set_my_place with project and a space, then send_message.`,
     )
   })
 

@@ -56,7 +56,7 @@ export { ID, NOTICES }
 export const DELIVER_PATH = '/api/delivery/deliver'
 
 /** How a conversation started outside Kehikot is placed with this module, said to one the host does not know (`agent.delivery`'s `adopt`). */
-export const ADOPT = 'Type /kehikot-here in it.'
+export const ADOPT = 'Type /kehikot-here in it, when it runs in the folder of a project in Kehikot; from any other folder call set_my_place on the kehikko door.'
 /** The module's version: package.json's, the one place it is written. A release is tagged with it. */
 export const VERSION: string = pkg.version
 

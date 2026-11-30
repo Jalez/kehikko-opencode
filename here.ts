@@ -170,7 +170,7 @@ export async function here(id: string, say: string, needs: HereNeeds): Promise<s
   }
   const root = projectRoot(where.folder)
   if (!root.ok || !(await needs.hostHas(root.value))) {
-    return `${SAID} This conversation runs in ${where.folder}, which is not a project in Kehikot, so ${nothing}. Open that folder as a project, or type /kehikot-here in a conversation started in one.`
+    return `${SAID} This conversation runs in ${where.folder}, which is not a project in Kehikot, so ${nothing}. Open that folder as a project, or type /kehikot-here in a conversation started in one. To message a project from here, use the kehikko door: set_my_place with project and a space, then send_message.`
   }
   const project = root.value
   const name = basename(project)

@@ -3,7 +3,7 @@ import { rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { NOTES_MESSAGES_MOST, agentMessageSchema, agentChangesSchema, hostChangesSchema, type HostChanges, type AgentMessage, LIMITS, everywhereSkillSchema, type EverywhereSkill, kehikkoSkillsSchema, type KehikkoSkill, placedGuardsSchema, type PlacedGuard, oneLine, type AbsentModule, type SessionModule } from 'kehikot-module-protocol'
+import { NOTES_MESSAGES_MOST, agentMessageSchema, agentChangesSchema, hostChangesSchema, type HostChanges, type AgentMessage, LIMITS, everywhereSkillSchema, type EverywhereSkill, kehikkoSkillsSchema, type KehikkoSkill, placedGuardsSchema, type PlacedGuard, oneLine, type AbsentModule, type SessionModule, noticeBoardSchema, type NoticeBoard } from 'kehikot-module-protocol'
 import { askedHosts, loopbackOrigin, doorUrl, stableDoors, startingHost } from 'kehikot-module-protocol/serve'
 
 import { ID } from './manifest.ts'
@@ -86,6 +86,13 @@ export interface DoorsAsked {
    * Absent: true. False for an ask that does not say them (a subagent's notes, a guard lookup).
    */
   messages?: boolean
+  /**
+   * Whether the project's notice board is asked for (protocol 2.114.0). True only for an ask whose
+   * answer is said: the session's notes at a start and a prompt, and a subagent's. A board handed
+   * counts what the session's work met (`met`) as said, so an ask that says nothing (a spawn, a guard
+   * lookup) never asks for it. Absent: not asked.
+   */
+  notices?: boolean
 }
 
 /**
@@ -134,6 +141,12 @@ export interface HostPlace {
    * update, with each module's (`version`, `changes` on `modules`). Null from a host too old to say.
    */
   host?: HostChanges | null
+  /**
+   * The project's notice board for this session (protocol 2.114.0), when it was asked for
+   * (`DoorsAsked.notices`): said in its notes as quoted text, and nothing here acts on one. Null when
+   * the host handed none (an older one, or the person turned it off).
+   */
+  notices?: NoticeBoard | null
 }
 
 /**
@@ -150,11 +163,11 @@ export async function hostPlace(asked: DoorsAsked, options: { env?: Record<strin
       const response = await (options.fetch ?? fetch)(`${origin}/host/place`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ module: ID, token: asked.token, project: asked.projectPath, projectId: asked.projectId, kehikko: asked.kehikko, messages: asked.messages !== false }),
+        body: JSON.stringify({ module: ID, token: asked.token, project: asked.projectPath, projectId: asked.projectId, kehikko: asked.kehikko, messages: asked.messages !== false, ...(asked.notices ? { notices: true } : {}) }),
         signal: control.signal,
       })
       if (!response.ok) continue
-      const said = (await response.json()) as { ok?: unknown; token?: unknown; doors?: unknown; modules?: unknown; absent?: unknown; everywhere?: unknown; messages?: unknown; messagesMore?: unknown; kehikkoSkills?: unknown; guards?: unknown; host?: unknown }
+      const said = (await response.json()) as { ok?: unknown; token?: unknown; doors?: unknown; modules?: unknown; absent?: unknown; everywhere?: unknown; messages?: unknown; messagesMore?: unknown; kehikkoSkills?: unknown; guards?: unknown; host?: unknown; notices?: unknown }
       if (said.ok !== true || said.token !== asked.token || !Array.isArray(said.doors)) continue
       const everywhere = everywhereSkillSchema.array().max(LIMITS.EVERYWHERE_SKILLS).safeParse(said.everywhere)
       return {
@@ -168,6 +181,7 @@ export async function hostPlace(asked: DoorsAsked, options: { env?: Record<strin
         kehikkoSkills: kehikkoSkillsOf(said.kehikkoSkills),
         guards: said.guards === undefined ? null : placedGuardsSchema.parse(said.guards),
         host: hostChangesOf(said.host),
+        notices: noticeBoardSchema.safeParse(said.notices).data ?? null,
       }
     } catch {
       /* Not this origin. */

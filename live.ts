@@ -9,8 +9,8 @@ import type { Duplex } from 'node:stream'
 import { PROJECT_ID, projectFile, readProjectFile } from 'kehikot-module-protocol'
 import { RESUME_WINDOW_MS, cutOffByRestart, keepsCutOffMark, restartOf, resumeLine } from 'kehikot-module-protocol'
 import type { RunSockets } from 'kehikot-module-protocol/run'
-import { askHost, messageDelivery, mintTicket, pasted, sameTicket, watchKnownProjects, type DeliverySession, type KnownProjects, type KnownProjectsOptions, startingHost } from 'kehikot-module-protocol/serve'
-import type { DeliveryState } from 'kehikot-module-protocol'
+import { workFactsOf, askHost, messageDelivery, mintTicket, pasted, sameTicket, watchKnownProjects, type DeliverySession, type KnownProjects, type KnownProjectsOptions, startingHost } from 'kehikot-module-protocol/serve'
+import type { DeliveryState, RecordedPlaceResult, SessionFacts } from 'kehikot-module-protocol'
 import { DECISION_EVENT, DELIVER_MOST, LIMITS, isPersonMessage, wakeMessages, RESEARCH_COMPLETE_EVENT, STALLED_EVENT, TURN_EVENTS, TURN_KINDS, TURN_REMINDER, toldReply, turnEnd, turnQuestion, turnReminder, type ActivityQuestion, type TurnEnd, type TurnKind, type TurnReminder } from 'kehikot-module-protocol'
 
 import { emptyPrompt, promptAfter, typedByPerson, type Prompt } from './input.ts'
@@ -28,7 +28,7 @@ import { sessionFlags } from './settings.ts'
 import { configDirOf, freshToken, hostDoors, onStartingHost, withOwnDoor, hostPlace, type DoorsAsked, type HostPlace, type SessionDoor } from './doorConfig.ts'
 import { readPlaceKey } from './place.ts'
 import { AGENT_ID, AGENT_TYPE, FOUND_MOST, isResearch, taskLine, type Found, type Told } from './research.ts'
-import { context, guard, toldWords, unguardedHook, type GuardAnswer, type HookAnswer, type Said, type Started } from './context.ts'
+import { context, guard, readTold, toldWords, unguardedHook, type GuardAnswer, type HookAnswer, type Said, type Started } from './context.ts'
 import type { PlacedGuard } from 'kehikot-module-protocol'
 import { ID } from './manifest.ts'
 
@@ -2578,6 +2578,54 @@ export class Runs {
     }
     const found = recorded ? byToken(recorded, token) : null
     return found ? said(found.id, found.home) : null
+  }
+
+  /**
+   * What the host is answered about a token (`/api/kehikot/place`, the protocol's `recordedPlaceResult`):
+   * its place, with what is known of the conversation beside it when `facts` are asked for (protocol
+   * 2.114.0) — they cost a look at git. With no place, `closed` when this module held the conversation
+   * and the person disconnected it, which ends the notices it posted; never for one asleep, put away,
+   * stopped or restarting, nor for a token this module does not know.
+   */
+  async recordedPlace(token: string, projectPath: string | null, facts = false): Promise<RecordedPlaceResult> {
+    const place = this.placeOf(token, projectPath)
+    if (!place) return { ok: true, place: null, ...(this.closedFor(token, projectPath) ? { closed: true as const } : {}) }
+    return { ok: true, place: facts ? { ...place, facts: await this.factsOf(token, place.conversation, projectPath) } : place }
+  }
+
+  /** Whether the conversation behind a token is in the record and the person took it off its place, with nobody having assigned it since. */
+  private closedFor(token: string, projectPath: string | null): boolean {
+    const run = [...this.runs.values()].find((one) => one.token === token && !one.ended)
+    const root = projectRoot(run?.projectPath ?? projectPath)
+    const read = root.ok ? readPlaces(root.value) : null
+    if (!read?.ok) return false
+    const id = run ? run.settled : (byToken(read.value, token)?.id ?? null)
+    return id !== null && isDetached(read.value, id)
+  }
+
+  /**
+   * What is known of a conversation beside its place (protocol 2.114.0, `sessionFactsSchema`). Absent is
+   * "not said": one this module did not start, and sees no process of, may run in a terminal elsewhere,
+   * so nothing is said of whether it runs. The work is what git says of the folder its process runs in.
+   */
+  private async factsOf(token: string, conversation: string, projectPath: string | null): Promise<SessionFacts> {
+    const run = [...this.runs.values()].find((one) => one.what === 'session' && one.token === token && !one.ended)
+    const board = readTold(this.toldFileOf(token))?.board
+    const warned = board?.warned.length ? { warned: board.warned } : {}
+    if (!run) {
+      const elsewhere = this.unviewed.get(conversation)
+      if (elsewhere) return { running: true, ...(elsewhere.state === null ? {} : { working: elsewhere.state !== 'finished' }), ...warned }
+      const read = projectPath ? readPlaces(projectPath) : null
+      const entry = read?.ok && Object.hasOwn(read.value.sessions, conversation) ? read.value.sessions[conversation] : undefined
+      const outside = !this.issued.has(token) && (placedKeys.has(token) || Boolean(entry?.seen))
+      return { ...(outside ? {} : { running: false }), ...warned }
+    }
+    const state = this.standing(run).state
+    const working = state === 'busy' || state === 'asks' ? { working: true } : state === 'idle' || state === 'typing' ? { working: false } : {}
+    /* A project renamed while it runs: the process goes on in the folder under its new name. */
+    const folder = run.cwd && existsSync(run.cwd) ? run.cwd : run.projectPath
+    const work = await workFactsOf(folder, { project: run.projectPath }).catch(() => null)
+    return { running: true, ...working, ...(work ? { work: [work] } : {}), ...warned }
   }
 
   /**
