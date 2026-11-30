@@ -225,7 +225,7 @@ describe('the door: only Kehikot’s own server', () => {
     const accepted = agentTaskStartResult.parse(await ask(START_PATH, { project: dir, brief: 'Adopt !7', place: THERE, title: 'Adopt' }))
     expect(accepted).toMatchObject({ outcome: 'started', why: '', pending: true })
     expect(PROGRAM.isId(accepted.session!) || /^[0-9a-f-]{36}$/.test(accepted.session!)).toBe(true)
-    await new Promise((done) => setTimeout(done, 20))
+    while (!started.length) await new Promise((done) => setTimeout(done, 5))
     expect(started).toEqual([{ projectPath: dir, place: named(THERE), brief: 'Adopt !7', title: 'Adopt' }])
   })
 
@@ -291,7 +291,8 @@ describe('start: a new conversation fed the brief, the way a place starts one', 
     const dir = project()
     const w = world()
     const started = w.runs.startTask(dir, named(THERE), 'Adopt !7 and carry on', 'Adopt')
-    await new Promise((done) => setTimeout(done, 50))
+    /* However long it takes to be started: on a busy machine, longer than any one wait. */
+    while (!w.ptys[0]) await new Promise((done) => setTimeout(done, 5))
     expect(w.ptys).toHaveLength(1)
     expect(w.ptys[0]!.args.slice(-2)).toEqual(['--prompt', 'Adopt !7 and carry on'])
     /* Nothing typed: the brief is OpenCode's own first prompt. */
@@ -314,7 +315,7 @@ describe('start: a new conversation fed the brief, the way a place starts one', 
     const dir = project()
     const w = world()
     const started = w.runs.startTask(dir, { epic: null, parts: [], kehikko: null }, 'brief', '')
-    await new Promise((done) => setTimeout(done, 50))
+    while (!w.ptys[0]) await new Promise((done) => setTimeout(done, 5))
     w.names(dir)
     expect(await started).toEqual({ ok: true, session: C })
     const read = readPlaces(dir)
