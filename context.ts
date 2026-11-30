@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { checkToolCall, checkoutOf } from 'kehikot-module-protocol/serve'
-import { CLI_TOOLS, doorCarriesPlace, guardSays, toolReading, researchLine, sessionNotes, subagentNotes, type NotesPlace, type NotesTold, type PlacedGuard, type WorkQueue } from 'kehikot-module-protocol'
+import { NOTICE_LIMITS, type BoardTold, CLI_TOOLS, doorCarriesPlace, guardSays, toolReading, researchLine, sessionNotes, subagentNotes, type NotesPlace, type NotesTold, type PlacedGuard, type WorkQueue } from 'kehikot-module-protocol'
 
 import type { DoorsAsked, HostPlace } from './doorConfig.ts'
 import { ID } from './manifest.ts'
@@ -138,7 +138,7 @@ export const RESEARCH_LINE = researchLine(SELF)
 
 export function readTold(file: string): Told | null {
   try {
-    const said = JSON.parse(readFileSync(file, 'utf8')) as { key?: unknown; version?: unknown; modules?: unknown; absent?: unknown; names?: unknown; said?: unknown; kehikkoSkills?: unknown; lines?: unknown; act?: unknown; versions?: unknown; host?: unknown }
+    const said = JSON.parse(readFileSync(file, 'utf8')) as { key?: unknown; version?: unknown; modules?: unknown; absent?: unknown; names?: unknown; said?: unknown; kehikkoSkills?: unknown; lines?: unknown; act?: unknown; versions?: unknown; host?: unknown; board?: unknown }
     const ids = (list: unknown): string[] | null => (Array.isArray(list) ? list.filter((one): one is string => typeof one === 'string') : null)
     const names = said.names && typeof said.names === 'object' && !Array.isArray(said.names) ? Object.fromEntries(Object.entries(said.names).filter((pair): pair is [string, string] => typeof pair[1] === 'string')) : undefined
     return {
@@ -154,6 +154,8 @@ export function readTold(file: string): Told | null {
       ...(typeof said.act === 'boolean' ? { act: said.act } : {}),
       ...(marks(said.versions) ? { versions: marks(said.versions)! } : {}),
       ...(typeof said.host === 'string' ? { host: said.host } : {}),
+      /* What it was told of the notice board (protocol 2.114.0): kept, or the whole board is said again at every prompt. */
+      ...(boardToldOf(said.board) ? { board: boardToldOf(said.board)! } : {}),
       ...(saidOf(said.said) ? { said: saidOf(said.said)! } : {}),
     }
   } catch {
@@ -165,6 +167,17 @@ export function readTold(file: string): Told | null {
 function marks(raw: unknown): Record<string, string> | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   return Object.fromEntries(Object.entries(raw).filter((pair): pair is [string, string] => typeof pair[1] === 'string').slice(0, 64))
+}
+
+/** What a conversation was told of the notice board (the protocol's `BoardTold`): each notice's `rev` by id, the overlaps, the notices it was warned of. Null when none was kept. */
+export function boardToldOf(raw: unknown): BoardTold | null {
+  const it = raw as { notices?: unknown; overlaps?: unknown; warned?: unknown } | null
+  if (!it || typeof it !== 'object' || !it.notices || typeof it.notices !== 'object' || Array.isArray(it.notices)) return null
+  return {
+    notices: Object.fromEntries(Object.entries(it.notices).filter((pair): pair is [string, number] => Number.isInteger(pair[1]))),
+    overlaps: Array.isArray(it.overlaps) ? it.overlaps.filter((one): one is string => typeof one === 'string') : [],
+    warned: Array.isArray(it.warned) ? it.warned.filter((one): one is number => Number.isInteger(one) && one >= 1).slice(-NOTICE_LIMITS.WARNED) : [],
+  }
 }
 
 const text = (one: unknown): { at: number; text: string } | null => {
@@ -283,7 +296,7 @@ export async function context(asked: { event: string; session: string; token: st
   const key = place ? placeKey(place) : null
 
   const kehikko = place?.kehikko && 'key' in place.kehikko ? place.kehikko.key : null
-  const answer = place ? await needs.host({ projectPath, projectId: started.projectId, token, kehikko }).catch(() => null) : null
+  const answer = place ? await needs.host({ projectPath, projectId: started.projectId, token, kehikko, notices: true }).catch(() => null) : null
   const hostDoor = answer?.doors.find((door) => door.module === 'kehikko')?.name ?? null
   /* The guards of the modules placed there (protocol 2.61.0), for the shell tool: asked anyway, kept fresh at every prompt. */
   if (answer) needs.keepGuards?.(token, answer.guards ?? [])
@@ -317,6 +330,8 @@ export async function context(asked: { event: string; session: string; token: st
       kehikkoSkills: place?.kehikko && !kehikko ? null : (answer?.kehikkoSkills ?? null),
       /* Kehikot's own changes for agents (protocol 2.62.0); each module's are on it in `modules`. Said once after an update. */
       host: answer?.host ?? null,
+      /* The project's notice board (protocol 2.114.0): what other sessions and the person say is true there now, quoted, to read. Whole at a start, then each change once. */
+      board: answer?.notices ?? null,
     },
     event === 'SessionStart' ? 'start' : 'prompt',
     told,
@@ -380,7 +395,7 @@ async function subagentContext(session: string, token: string, needs: ContextNee
   const where = whereNow(session, token, needs)
   if (!where) return null
   const { projectPath, started, place, kehikko } = where
-  const answer = await needs.host({ projectPath, projectId: started.projectId, token, kehikko, messages: false }).catch(() => null)
+  const answer = await needs.host({ projectPath, projectId: started.projectId, token, kehikko, messages: false, notices: true }).catch(() => null)
   if (answer) needs.keepGuards?.(token, answer.guards ?? [])
   const unread = Boolean(place.kehikko && !kehikko)
   const kit = needs.kitOf?.(token) ?? null
@@ -396,6 +411,8 @@ async function subagentContext(session: string, token: string, needs: ContextNee
       kehikkoSkills: unread ? null : (answer?.kehikkoSkills ?? null),
       /* Kehikot's own changes for agents (protocol 2.62.0), told to a subagent as to its session. */
       host: answer?.host ?? null,
+      /* The project's notice board (protocol 2.114.0): a subagent edits files too. Nothing is kept as told. */
+      board: answer?.notices ?? null,
     },
     answer?.guards ?? null,
     /* What the session was last told: what changed since then is said to the subagent too (protocol 2.62.0). Nothing is written. */

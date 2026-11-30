@@ -1,4 +1,4 @@
-import { PROJECT_ID, doorContext, doorSpace, epicPartsOf, manifestSchema, readTellFinished, tellFinishedTool, type Manifest } from 'kehikot-module-protocol'
+import { PLACE_FACTS_PARAM, PROJECT_ID, doorContext, doorSpace, epicPartsOf, manifestSchema, readTellFinished, tellFinishedTool, type Manifest } from 'kehikot-module-protocol'
 import { answerMessageTool, callToken, deliveryReply, messageToolsFor, establishBuild, hostHasProject, hostVouches, refuseTicket, sameTicket, settingsDoor, type Reply, type Stream } from 'kehikot-module-protocol/serve'
 import { SETTINGS, SETTINGS_FILE, settingIssue } from './settings.ts'
 
@@ -767,11 +767,12 @@ export async function answer(
 
   /* What this module's record says about a place token (protocol 2.4.0): asked by the host, for
      a Kehikot door a session called with it. A program's door, like `/api/state`: the token is a
-     pointer to a record, and grants nothing. */
+     pointer to a record, and grants nothing. With `facts=1`, what is known of the conversation
+     beside its place (protocol 2.114.0), for the project's notice board. */
   if (path === '/api/kehikot/place' && method === 'GET') {
     const token = query.get('kehikot-place') ?? ''
     if (!PLACE_TOKEN.test(token)) return ok({ ok: true, place: null })
-    return ok({ ok: true, place: theRuns().placeOf(token, query.get('project')) })
+    return ok(await theRuns().recordedPlace(token, query.get('project'), query.get(PLACE_FACTS_PARAM) === '1'))
   }
 
   /* `agent.delivery` (protocol 2.96.0): the host knocks after it keeps a message in a project, and the

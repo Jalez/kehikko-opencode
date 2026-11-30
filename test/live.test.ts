@@ -20,6 +20,13 @@ import { DEFAULTS } from '../settings.ts'
 import { removeKit } from '../skills.ts'
 import type { DoorsAsked, HostPlace, ModuleOn, SessionDoor } from '../doorConfig.ts'
 import { existsSync, readFileSync, statSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { noticeBoardSchema, recordedPlaceResult } from 'kehikot-module-protocol'
+import { boardToldOf, guard as guardOf, readTold as toldFileRead } from '../context.ts'
+import { hostPlace as hostPlaceOf } from '../doorConfig.ts'
+import { sighted } from '../record.ts'
+import { rememberPlaced } from '../live.ts'
+import { answer } from '../doors.ts'
 
 /**
  * The fence, and the runs behind it, without a socket or a real pty.
@@ -2970,6 +2977,178 @@ describe('a session started here knows its place and its kehikko’s modules, an
     expect(w.runs.sighted(dir, C, 'hook')).toBe(true)
     const read = readPlaces(dir)
     expect(read.ok && read.value.sessions[C]?.home).toBeUndefined()
+  })
+
+  describe('the project’s notice board (protocol 2.114.0)', () => {
+    const noticeOf = (id: number, text: string, rev = 1) => ({ id, rev, at: '2026-11-30T08:00:00Z', until: '2026-11-30T16:00:00Z', text, about: {}, to: { project: true }, from: { module: 'kehikot.other', name: 'Other', session: 'x1', place: { epic: null, parts: [], kehikko: null } }, permanent: false })
+    const boardOf = (notices: unknown[], more: Record<string, unknown> = {}) => noticeBoardSchema.parse({ rev: 1, notices, ...more })
+    /** A host that hands its board to an ask for it, as a real one does, and nothing to another. */
+    const boarded = (dir: string, notices: unknown[] = [noticeOf(4, 'rewriting server/auth')], more: Record<string, unknown> = {}) => {
+      const h = host([NOTES])
+      const now = { board: boardOf(notices, more) }
+      const place = async (one: DoorsAsked): Promise<HostPlace | null> => {
+        const said = await h.place(one)
+        return said ? { ...said, ...(one.notices ? { notices: now.board } : {}) } : null
+      }
+      const w = world({ fetch, configures: true, plugins: true, tells: true, place, configBase: project() })
+      const open = async () => {
+        const run = (await w.runs.open(ask(dir, null, KEYED), new Watcher())) as Run
+        return { run, token: run.token! }
+      }
+      return { w, asked: h.asked, place, now, open }
+    }
+    const recordedPlaceOf = async (token: string, dir: string, facts?: string) =>
+      (await answer('GET', '/api/kehikot/place', new URLSearchParams({ 'kehikot-place': token, project: dir, ...(facts ? { facts } : {}) }), null, null))?.body
+
+    test('asked for where it is said: at a start, at a prompt and for a subagent; never at the spawn, nor for a guard lookup', async () => {
+      const dir = project()
+      const { w, asked, place, open } = boarded(dir)
+      const { token } = await open()
+      expect(asked.length).toBeGreaterThan(0)
+      expect(asked.every((one) => !one.notices)).toBe(true)
+      asked.length = 0
+      await w.runs.context('SessionStart', B, token)
+      expect(asked.map((one) => one.notices)).toEqual([true])
+      asked.length = 0
+      await w.runs.context('UserPromptSubmit', B, token)
+      expect(asked.map((one) => one.notices)).toEqual([true])
+      asked.length = 0
+      const subagent = await w.runs.context('SubagentStart', B, token)
+      expect(asked.map((one) => [one.messages, one.notices])).toEqual([[false, true]])
+      expect(JSON.stringify(subagent)).toContain('rewriting server/auth')
+      asked.length = 0
+      await guardOf({ session: B, token, call: 'bun test' }, { program: w.program, startedOf: (one) => w.runs.startedOf(one), host: place, keptGuards: () => null, keepGuards: () => {} })
+      expect(asked).toHaveLength(1)
+      expect(asked[0]!.notices ?? false).toBe(false)
+    })
+
+    test('what it was told is kept: a second prompt says nothing new, and a change or an end once', async () => {
+      const dir = project()
+      const { w, now, open } = boarded(dir)
+      const { token } = await open()
+      expect(said(await w.runs.context('SessionStart', B, token))).toContain('"rewriting server/auth"')
+      expect(toldFileRead(w.runs.toldFileOf(token))?.board).toEqual({ notices: { 4: 1 }, overlaps: [], warned: [] })
+      expect(await w.runs.context('UserPromptSubmit', B, token)).toBeNull()
+      now.board = boardOf([noticeOf(4, 'rewriting server/auth and server/db', 2)])
+      expect(said(await w.runs.context('UserPromptSubmit', B, token))).toContain('"rewriting server/auth and server/db"')
+      expect(await w.runs.context('UserPromptSubmit', B, token)).toBeNull()
+      now.board = boardOf([], { ended: [{ id: 4, at: '2026-11-30T09:00:00Z', why: 'author' }] })
+      expect(said(await w.runs.context('UserPromptSubmit', B, token))).toContain('notice 4 (taken down by its author)')
+      expect(await w.runs.context('UserPromptSubmit', B, token)).toBeNull()
+    })
+
+    test('a board kept badly, or none, is no board: nothing is made up of it', () => {
+      expect(boardToldOf(undefined)).toBeNull()
+      expect(boardToldOf({ notices: [4], overlaps: [] })).toBeNull()
+      expect(boardToldOf({ notices: { 4: 1, 5: 'x' }, overlaps: ['a', 1], warned: [4, 0, 'x'] })).toEqual({ notices: { 4: 1 }, overlaps: ['a'], warned: [4] })
+    })
+
+    test('the host’s answer: the board when it hands one that is one, else none; asked for only when asked', async () => {
+      const bodies: Record<string, unknown>[] = []
+      const answering = (notices: unknown) => (async (_url: string, init: RequestInit) => {
+        bodies.push(JSON.parse(String(init.body)))
+        return { ok: true, json: async () => ({ ok: true, token: 'v'.repeat(32), doors: [], ...(notices === undefined ? {} : { notices }) }) }
+      }) as unknown as typeof globalThis.fetch
+      const env = { KEHIKOT_ORIGINS: 'http://127.0.0.1:4999' }
+      const asks = { projectPath: '/p', projectId: null, token: 'v'.repeat(32), kehikko: null }
+      expect((await hostPlaceOf({ ...asks, notices: true }, { env, fetch: answering({ rev: 2, notices: [noticeOf(7, 'main is frozen'), { id: 'no' }] }) }))?.notices?.notices.map((one) => one.id)).toEqual([7])
+      expect((await hostPlaceOf(asks, { env, fetch: answering(undefined) }))?.notices).toBeNull()
+      expect((await hostPlaceOf({ ...asks, notices: true }, { env, fetch: answering('full') }))?.notices).toBeNull()
+      expect(bodies.map((one) => one.notices)).toEqual([true, undefined, true])
+    })
+
+    test('the recorded place says facts only when asked: running, working and the work of its folder, and what it was warned of', async () => {
+      const dir = project()
+      execFileSync('git', ['init', '-q', '-b', 'fix/cache', dir])
+      writeFileSync(join(dir, 'new.ts'), 'x')
+      const { w, open } = boarded(dir, [noticeOf(4, 'rewriting server/auth')], { met: [{ id: 4, by: 'path', at: 'server/auth.ts' }] })
+      const { run, token } = await open()
+      w.records(dir, B, 'first prompt')
+      w.later(5_000)
+      w.ptys[0]!.says('…\r\n')
+      await settle()
+      await w.runs.context('SessionStart', B, token)
+      const bare = recordedPlaceResult.parse(await w.runs.recordedPlace(token, dir))
+      expect(bare.place).toEqual({ conversation: B, epic: 'thesis', parts: ['methods'], kehikko: 'k1a2b3c4' })
+      const facts = async () => recordedPlaceResult.parse(await w.runs.recordedPlace(token, dir, true)).place!.facts!
+      const state = (to: string) => { w.runs.standing = () => ({ state: to, why: '' }) as ReturnType<Runs['standing']> }
+      state('busy')
+      const said = await facts()
+      expect(said).toMatchObject({ running: true, working: true, work: [{ folder: dir, checkout: 'main', branch: 'fix/cache' }], warned: [4] })
+      expect(said.work![0]!.changed).toContain('new.ts')
+      state('asks')
+      expect((await facts()).working).toBe(true)
+      for (const to of ['idle', 'typing']) {
+        state(to)
+        expect((await facts()).working).toBe(false)
+      }
+      /* Not known: not said. */
+      state('unknown')
+      expect(await facts()).not.toHaveProperty('working')
+      /* Its process ended: recorded, not running, and not closed. */
+      w.ptys[0]!.ends(0)
+      await settle()
+      expect(run.ended).toBe(true)
+      const ended = recordedPlaceResult.parse(await w.runs.recordedPlace(token, dir, true))
+      expect(ended.place).toMatchObject({ conversation: B, facts: { running: false } })
+      expect(ended.place!.facts).not.toHaveProperty('work')
+      expect(ended.closed).toBeUndefined()
+    })
+
+    test('one placed from outside, which this module does not run: whether it runs is not known, so it is not said', async () => {
+      const dir = project()
+      const { w } = boarded(dir)
+      assign(dir, KEYED, A)
+      const token = tokenFor(dir, A, freshToken)!
+      /* A conversation this module only has a record of is not running here. */
+      expect((await w.runs.recordedPlace(token, dir, true)).place).toMatchObject({ conversation: A, facts: { running: false } })
+      rememberPlaced(token, dir)
+      expect((await w.runs.recordedPlace(token, dir, true)).place!.facts).toEqual({})
+      const seen = project()
+      sighted(seen, A, 'agents')
+      assign(seen, KEYED, A)
+      expect((await w.runs.recordedPlace(tokenFor(seen, A, freshToken)!, seen, true)).place!.facts).toEqual({})
+    })
+
+    test('closed only once the person disconnected it — running or not — and never for one asleep, unknown, or whose record is not read', async () => {
+      const dir = project()
+      const { w, open } = boarded(dir)
+      const { token } = await open()
+      w.records(dir, B, 'first prompt')
+      w.later(5_000)
+      w.ptys[0]!.says('…\r\n')
+      await settle()
+      const now = async () => recordedPlaceResult.parse(await w.runs.recordedPlace(token, dir, true))
+      expect((await now()).closed).toBeUndefined()
+      expect(detach(dir, placeKey(KEYED), B).ok).toBe(true)
+      expect(await now()).toEqual({ ok: true, place: null, closed: true })
+      w.ptys[0]!.ends(0)
+      await settle()
+      expect(await now()).toEqual({ ok: true, place: null, closed: true })
+      /* Assigned again: it has a place, and is not closed. */
+      assign(dir, KEYED, B)
+      expect((await now()).place?.conversation).toBe(B)
+      detach(dir, placeKey(KEYED), B)
+      expect(await w.runs.recordedPlace('x'.repeat(40), dir, true)).toEqual({ ok: true, place: null })
+      /* In the record at no place, and nobody took it off one: not closed. */
+      const unplaced = project()
+      sighted(unplaced, A, 'agents')
+      expect(await w.runs.recordedPlace(tokenFor(unplaced, A, freshToken)!, unplaced, true)).toEqual({ ok: true, place: null })
+      expect(await w.runs.recordedPlace(token, null, true)).toEqual({ ok: true, place: null })
+      expect(await w.runs.recordedPlace(token, project(), true)).toEqual({ ok: true, place: null })
+    })
+
+    test('the host’s route: facts only with facts=1', async () => {
+      const dir = project()
+      assign(dir, KEYED, A)
+      const token = tokenFor(dir, A, freshToken)!
+      expect(await recordedPlaceOf(token, dir)).toEqual({ ok: true, place: { conversation: A, epic: 'thesis', parts: ['methods'], kehikko: 'k1a2b3c4' } })
+      expect(await recordedPlaceOf(token, dir, '0')).not.toHaveProperty('place.facts')
+      const asked = recordedPlaceResult.parse(await recordedPlaceOf(token, dir, '1'))
+      expect(asked.place).toMatchObject({ conversation: A, facts: { running: false } })
+      detach(dir, placeKey(KEYED), A)
+      expect(await recordedPlaceOf(token, dir)).toEqual({ ok: true, place: null, closed: true })
+    })
   })
 })
 

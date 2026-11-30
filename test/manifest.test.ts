@@ -84,4 +84,8 @@ describe('the manifest', () => {
     expect(MANIFEST.mcp?.as).toBe('kehikko-opencode')
     expect(DOOR_NAME.test(MANIFEST.mcp?.as ?? '')).toBe(true)
   })
+
+  test('says how a conversation started outside Kehikot is placed, and what to do where that cannot work', () => {
+    expect(MANIFEST.services).toMatchObject({ 'agent.delivery': { adopt: 'Type /kehikot-here in it, when it runs in the folder of a project in Kehikot; from any other folder call set_my_place on the kehikko door.' } })
+  })
 })
