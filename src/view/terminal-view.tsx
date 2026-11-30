@@ -1,6 +1,6 @@
 import { useEffect, useRef, type MutableRefObject } from 'react'
-import { letGo } from './let-go.ts'
-import { settleSize } from './settle-size.ts'
+import { letGo } from 'kehikot-agent-kit/page/let-go'
+import { settleSize } from 'kehikot-agent-kit/page/settle-size'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import type { FindCount } from 'kehikot-module-protocol/client'
@@ -9,7 +9,7 @@ import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 
 import { NOT_COVERED, probeServer, ticket, type Covered } from 'kehikot-module-protocol/client'
-import { useKeepLast } from './keep-last.ts'
+import { useKeepLast } from 'kehikot-agent-kit/page/keep-last'
 
 import { typedByPerson } from '../../input.ts'
 import type { Command, Elsewhere } from '../../live.ts'
@@ -191,7 +191,7 @@ export function TerminalView({
    * How much of this page the host's revealed header and footer cover now (`useHost().covered`,
    * protocol 2.42.0; this module says `reveal: 'over'`). The emulator is MOVED so its last line stays
    * above them, never refitted: a refit is a SIGWINCH and a full redraw, twice per hover. See
-   * `keep-last.ts`. Nothing covered (an older host, focus mode off) moves nothing.
+   * `kehikot-agent-kit/page/keep-last`. Nothing covered (an older host, focus mode off) moves nothing.
    */
   covered?: Covered
   /** The server's own word: which session this turned out to be, and what it is called. */
@@ -361,7 +361,7 @@ export function TerminalView({
       if (!socket && may()) connect()
     })
 
-    /* Fitted and sent once the box has held still, not on every frame of it moving (`settle-size.ts`):
+    /* Fitted and sent once the box has held still, not on every frame of it moving (`kehikot-agent-kit/page/settle-size`):
        each size is a SIGWINCH, and OpenCode reprints its conversation on every one, leaving the
        last copy in the scrollback — nine of them for one 200ms animation of the host's grid. */
     const settled = settleSize(
@@ -414,7 +414,7 @@ export function TerminalView({
       settled.dispose()
       typing.dispose()
       /* The viewer leaves. The session, on the server, is not touched. A socket still connecting is
-         let go of rather than closed (`let-go.ts`): closing it is what the browser logs as a failure. */
+         let go of rather than closed (`kehikot-agent-kit/page/let-go`): closing it is what the browser logs as a failure. */
       if (socket) letGo(socket)
       line.current = null
       searching.current = null

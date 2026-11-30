@@ -162,7 +162,7 @@ export const MANIFEST: Manifest = manifestSchema.parse({
   holds: ['live-sessions'],
   /* A terminal must not be resized by a hover (protocol 2.42.0): a resize is a SIGWINCH and OpenCode
      redraws its whole screen. The host's focus-mode header and footer come OVER the page instead, and
-     the view keeps its last line above them (`src/view/keep-last.ts`). An older host ignores this. */
+     the view keeps its last line above them (`kehikot-agent-kit/page/keep-last`). An older host ignores this. */
   reveal: 'over',
   declares: {
     protocol: `>=${PROTOCOL} <${PROTOCOL + 1}`,
