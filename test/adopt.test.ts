@@ -321,11 +321,12 @@ describe('start: a new conversation fed the brief, the way a place starts one', 
     expect(read.ok && read.value.sessions[C]?.home).toBe('epic=-;parts=-;kehikko=-')
   })
 
-  test('a conversation OpenCode never names in time, still running, is under way under its run’s id (protocol 2.99.0)', async () => {
+  test('a conversation OpenCode never names in time is reported failed, in words, and runs on under its run’s id', async () => {
     const dir = project()
     const w = world()
     const said = await w.runs.startTask(dir, named(THERE), 'brief', 't', 'ses_kehikotgiven0000000000000000')
-    expect(said).toEqual({ ok: true, session: 'ses_kehikotgiven0000000000000000' })
+    expect(said).toMatchObject({ ok: false, why: expect.stringMatching(/before starting it again/) })
+    expect(w.runs.find('ses_kehikotgiven0000000000000000')?.ended).toBe(false)
   })
 
   test('the words of a brief are never read as a process’s session (`readPs`)', () => {
