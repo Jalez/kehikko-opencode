@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import type { Duplex } from 'node:stream'
 
+import { WAITING, saidName } from './names.ts'
 import { PROJECT_ID, projectFile, readProjectFile } from 'kehikot-module-protocol'
 import { RESUME_WINDOW_MS, cutOffByRestart, keepsCutOffMark, restartOf, resumeLine } from 'kehikot-module-protocol'
 import type { RunSockets } from 'kehikot-module-protocol/run'
@@ -891,6 +892,8 @@ export interface ActivityRow {
   event?: string
   /** A question the person can answer from the Inbox (protocol 2.55.0): a decision the agent asked. */
   question?: ActivityQuestion
+  /** Rows that wait alike are one group (`WAITING`). */
+  group?: string
   /**
    * The folder of the project the session runs in (protocol 1.8.0). A session keeps running
    * when the person switches project, and the page framed now is the one that reports it; a
@@ -975,7 +978,8 @@ export function activityRows(runs: Iterable<Run>, project: string | null = null,
     rows.push({
       id: run.settled ?? run.id,
       state,
-      label: clip((end?.label ?? run.label).replace(/\s+/g, ' ').trim() || 'OpenCode session', ACTIVITY_LABEL),
+      label: clip((end?.label ?? '').replace(/\s+/g, ' ').trim() || saidName({ label: run.label, projectPath: run.projectPath, id: run.settled ?? run.id, started: run.startedAt }), ACTIVITY_LABEL),
+      ...(state === 'attention' && !end ? { group: WAITING } : {}),
       ...(Object.keys(place).length > 0 ? { place } : {}),
       since: run.stateSince,
       detail: clip(detail, ACTIVITY_DETAIL),
@@ -1001,7 +1005,8 @@ export function activityRows(runs: Iterable<Run>, project: string | null = null,
     rows.push({
       id: one.session,
       state: ACTIVITY_STATE[one.state],
-      label: clip(one.label.replace(/\s+/g, ' ').trim() || 'OpenCode session', ACTIVITY_LABEL),
+      label: clip(saidName({ label: one.label, projectPath: one.projectPath, id: one.session }), ACTIVITY_LABEL),
+      ...(one.state === 'needs-you' ? { group: WAITING } : {}),
       ...(Object.keys(place).length > 0 ? { place } : {}),
       since: one.since,
       detail: clip(one.state === 'needs-you' ? 'waiting for you: a permission or an answer' : one.state === 'finished' ? 'turn ended' : 'working', ACTIVITY_DETAIL),
@@ -1107,7 +1112,7 @@ export function recordRows(places: Places, projectPath: string, now: number): Ac
       })
     }
     if (!at) continue
-    const title = entry.label.replace(/\s+/g, ' ').trim() || 'OpenCode session'
+    const title = saidName({ label: entry.label, projectPath, id, started: Date.parse(entry.added) })
     const open = entry.cutOff?.open ?? []
     if (open.length > 0) {
       const { said, detail } = cutOffWords(open)
@@ -1811,7 +1816,8 @@ export class Runs {
           const listed = background.get(head)
           if (!listed || mine.has(head) || next.has(head)) continue
           const was = this.unviewed.get(head)
-          const state = listed.state ?? null
+          /* One that waits with no process behind it holds no question any more. */
+          const state = listed.state === 'needs-you' && listed.pid === null ? null : (listed.state ?? null)
           next.set(head, {
             session: head,
             projectPath,
@@ -1875,7 +1881,7 @@ export class Runs {
       seq: this.noticed,
       session: one.session,
       state: one.state,
-      label: one.label,
+      label: saidName({ label: one.label, projectPath: one.projectPath, id: one.session }),
       projectPath: one.projectPath,
       epic: at.epic,
       parts: at.parts.map((id, index) => at.partNames?.[index] || id),
@@ -3205,7 +3211,7 @@ export class Runs {
       const row: ActivityRow = {
         id: hit.id,
         state: end.state,
-        label: clip((end.label ?? entry?.label ?? '').replace(/\s+/g, ' ').trim() || 'OpenCode session', ACTIVITY_LABEL),
+        label: clip((end.label ?? '').replace(/\s+/g, ' ').trim() || saidName({ label: entry?.label ?? '', projectPath, id: hit.id, started: entry ? Date.parse(entry.added) : null }), ACTIVITY_LABEL),
         ...(Object.keys(place).length > 0 ? { place } : {}),
         since: this.now(),
         detail: clip(end.detail, ACTIVITY_DETAIL),
@@ -3510,7 +3516,7 @@ export class Runs {
       seq: this.noticed,
       session: run.settled ?? run.id,
       state,
-      label: run.label,
+      label: saidName({ label: run.label, projectPath: run.projectPath, id: run.settled ?? run.id, started: run.startedAt }),
       projectPath: run.projectPath,
       epic: at?.epic ?? null,
       parts: (at?.parts ?? []).map((id, index) => at?.partNames?.[index] || id),

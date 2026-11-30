@@ -38,7 +38,7 @@ describe('the list as the protocol takes it', () => {
     ])
     expect(activityItemsSchema.safeParse(rows).success).toBe(true)
     expect(rows.map((row) => row.state)).toEqual(['attention', 'working', 'done'])
-    expect(rows[2]).toMatchObject({ label: 'OpenCode session', detail: 'turn ended; 2 background tasks still running' })
+    expect(rows[2]).toMatchObject({ label: 'c', detail: 'turn ended; 2 background tasks still running' })
     expect(rows[2]).not.toHaveProperty('place')
   })
 
