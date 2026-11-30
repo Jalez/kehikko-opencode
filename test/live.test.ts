@@ -1974,6 +1974,159 @@ describe('the activity list a page passes to the host', () => {
       expect((await restarted(dir, [A])).rowOf(A)).toMatchObject({ label: 'Ship it?', question: { text: 'Ship it?', choices: ['yes', 'no'] } })
     })
 
+    describe('what tell_finished answers is what was recorded', () => {
+      const NOT_TOLD = 'is not told'
+      const WAIT = 'top now and wait'
+      /** A conversation this module does not run, placed, and its key. */
+      const adopted = (dir: string) => {
+        assign(dir, HERE, A)
+        return tokenFor(dir, A, freshToken)!
+      }
+
+      test('a run that reports: shown when the turn ends, and the answer is typed in', async () => {
+        const { w, run, hear, decisionRow } = await going()
+        const said = w.runs.tellFinished(run.token!, 'needs-decision', 'Ship it?')!
+        expect(said).toContain('When this turn ends the person is shown “Ship it?”')
+        expect(said).toContain('typed in here')
+        expect(said).not.toContain(NOT_TOLD)
+        expect(decisionRow()).toBeUndefined()
+        hear('Stop')
+        expect(decisionRow()).toMatchObject({ label: 'Ship it?' })
+      })
+
+      test('a run that reports, with “Messages wake an idle session” off: not typed in', async () => {
+        const { dir, w, run } = await going()
+        writeSettings(dir, { ...readSettings(dir), wakeOnMessages: false })
+        const said = w.runs.tellFinished(run.token!, 'needs-decision', 'Ship it?')!
+        expect(said).toContain('When this turn ends')
+        expect(said).toContain('is not typed in')
+        expect(said).toContain('until they prompt you here')
+        expect(w.runs.deliverySessions().find((one) => one.key === B)).toMatchObject({ own: true, wake: false })
+      })
+
+      test('a run taken off its place: no answer from the Inbox reaches it', async () => {
+        const { dir, w, run } = await going()
+        expect(detach(dir, placeKey(NAMED), B).ok).toBe(true)
+        expect(w.runs.placeOf(run.token!, dir)).toBeNull()
+        expect(w.runs.tellFinished(run.token!, 'needs-decision', 'Ship it?')!).toContain('cannot reach this conversation')
+      })
+
+      test('a run that is a copy beside another process: the copy is what is typed into', async () => {
+        const { w, run } = await going()
+        run.copyOf = { session: B, pid: 1, kind: 'interactive' } as unknown as Run['copyOf']
+        expect(w.runs.tellFinished(run.token!, 'needs-decision', 'Ship it?')!).toContain('typed into the copy')
+      })
+
+      test('a run that does not report: its decision is in the Inbox at once, kept in the record, and answered as any', async () => {
+        const { dir, w, run, decisionRow } = await going()
+        run.secret = null
+        const said = w.runs.tellFinished(run.token!, 'needs-decision', 'Ship it?', ['yes', 'no'])!
+        expect(said).toContain('“Ship it?” is in the person’s Inbox now')
+        expect(said).toContain('typed in here when it can be')
+        expect(said).toContain(WAIT)
+        expect(said).not.toContain(NOT_TOLD)
+        expect(decisionRow()).toMatchObject({ label: 'Ship it?', question: { text: 'Ship it?', choices: ['yes', 'no'] } })
+        expect(keptOf(dir)).toMatchObject({ text: 'Ship it?', choices: ['yes', 'no'] })
+        /* The person sends something in it: answered, here and in the record. */
+        run.state = 'working'
+        w.later(1_000)
+        w.runs.type(run, 'yes\r')
+        expect(decisionRow()).toBeUndefined()
+        expect(keptOf(dir)).toBeUndefined()
+      })
+
+      test('a run that does not report and is done: its state is what the Inbox shows; with no line at all the person is not told', async () => {
+        const { w, run, row } = await going()
+        run.secret = null
+        expect(row()).toBeDefined()
+        expect(w.runs.tellFinished(run.token!, 'done', 'checked')!).toContain('not these words')
+        run.state = null
+        expect(w.runs.activity().some((one) => one.id === B)).toBe(false)
+        expect(w.runs.tellFinished(run.token!, 'done', 'checked')!).toContain(NOT_TOLD)
+      })
+
+      test('a conversation run elsewhere, placed: in the Inbox now, and not typed in where it runs', async () => {
+        const { dir, w, lists_ } = await going()
+        const said = w.runs.tellAdopted(adopted(dir), 'needs-decision', 'Ship it?')!
+        expect(said).toContain('“Ship it?” is in the person’s Inbox now')
+        expect(said).toContain('cannot be typed in where it runs now')
+        expect(said).toContain('read_messages, with your placeToken')
+        expect(said).toContain(WAIT)
+        expect(said).not.toContain(NOT_TOLD)
+        expect(lists_.at(-1)!.some((one) => one.id === `${A}:decision`)).toBe(true)
+      })
+
+      test('run elsewhere, with “Messages wake an idle session” off', async () => {
+        const { dir, w } = await going()
+        writeSettings(dir, { ...readSettings(dir), wakeOnMessages: false })
+        const said = w.runs.tellAdopted(adopted(dir), 'needs-decision', 'Ship it?')!
+        expect(said).toContain('is in the person’s Inbox now')
+        expect(said).toContain('turned off typing')
+        expect(said).not.toContain('when the conversation is opened in Kehikot')
+      })
+
+      test('run elsewhere, off every place: in the Inbox now, and no answer from there reaches it', async () => {
+        const { dir, w, lists_ } = await going()
+        const token = adopted(dir)
+        expect(detach(dir, placeKey(HERE), A).ok).toBe(true)
+        const said = w.runs.tellAdopted(token, 'needs-decision', 'Ship it?')!
+        expect(said).toContain('is in the person’s Inbox now')
+        expect(said).toContain('cannot reach this conversation')
+        expect(said).not.toContain(NOT_TOLD)
+        expect(lists_.at(-1)!.some((one) => one.id === `${A}:decision`)).toBe(true)
+        expect(w.runs.deliverySessions().some((one) => one.key === A)).toBe(false)
+      })
+
+      test('run elsewhere, and the person said it is no Kehikot conversation: nothing is shown, and that is said', async () => {
+        const { dir, w, lists_ } = await going()
+        const token = adopted(dir)
+        detach(dir, placeKey(HERE), A)
+        expect(ignore(dir, A).ok).toBe(true)
+        expect(w.runs.tellAdopted(token, 'needs-decision', 'Ship it?')!).toContain('the person is not told')
+        expect(lists_.at(-1)!.some((one) => one.id === `${A}:decision`)).toBe(false)
+      })
+
+      test('run elsewhere, with a view of it open here: the view is not typed into', async () => {
+        const { dir, w, run } = await going()
+        const token = tokenFor(dir, B, freshToken)!
+        run.token = null
+        const said = w.runs.tellAdopted(token, 'needs-decision', 'Ship it?')!
+        expect(said).toContain('is in the person’s Inbox now')
+        expect(said).toContain('cannot be typed in where it runs now')
+        expect(w.runs.deliverySessions().find((one) => one.key === B)).toMatchObject({ own: false })
+        /* Done: the line it has by its state stands instead. */
+        expect(w.runs.tellAdopted(token, 'done', 'checked')!).toContain('not these words')
+      })
+
+      test('run elsewhere, done or research: the Inbox says it now', async () => {
+        const { dir, w, lists_ } = await going()
+        const token = adopted(dir)
+        expect(w.runs.tellAdopted(token, 'done', 'checked')!).toBe('Noted. The Inbox tells the person the work is finished now.')
+        expect(lists_.at(-1)!.find((one) => one.id === A)).toMatchObject({ state: 'done', label: 'checked' })
+        expect(w.runs.tellAdopted(token, 'research-complete', 'Protocol audit')!).toContain('“Research complete” in the Inbox now')
+      })
+
+      test('no page of the project in Kehikot: kept, and not said to be there now', async () => {
+        const { dir } = await going()
+        const token = adopted(dir)
+        const { again } = await restarted(dir, [A])
+        /* Now, as the records another test file left of these ids are older. */
+        again.later(Date.now())
+        /* A page outside Kehikot, and one of another project, pass nothing of this one on. */
+        again.runs.subscribe({ notices: false, state: () => {}, notice: () => {}, activity: () => {} })
+        again.runs.subscribe({ notices: true, project: '/somewhere/else', state: () => {}, notice: () => {}, activity: () => {} })
+        const said = again.runs.tellAdopted(token, 'needs-decision', 'Ship it?')!
+        expect(said).toContain('No page of this project is open in Kehikot now')
+        expect(said).not.toContain(NOT_TOLD)
+        expect(keptOf(dir, A)).toMatchObject({ text: 'Ship it?' })
+        expect(again.runs.tellAdopted(token, 'done', 'checked')!).toContain('once a page of this project is open')
+        /* One that opens is handed it. */
+        const rows: string[] = []
+        again.runs.subscribe({ notices: true, project: dir, state: () => {}, notice: () => {}, activity: (list) => rows.push(...list.map((one) => one.id)) })
+        expect(rows).toContain(`${A}:decision`)
+      })
+    })
+
     test('a conversation placed after it started keeps its decision through its later turns too', async () => {
       const { dir, w, lists_ } = await going()
       assign(dir, HERE, A)

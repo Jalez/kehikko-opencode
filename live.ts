@@ -20,6 +20,7 @@ import { readSpace, type SpaceStep } from './spaces.ts'
 import { PERSON_FRAME, cutOffs, cutOffWords, lastPrompt, midTurn, type CutOff } from './cutoff.ts'
 import { LABEL_CHARS, PROGRAM, WORDS, headOf, home, learnSession, learnedSession, recordFile, sessionName, type Active, type ActiveStatus, type Program, type Running, type State } from './program.ts'
 import { PLACE_TOKEN, assign, attach, born, byToken, follow, homeOf, isDetached, markSession, markSessions, note, projectRoot, readPlaces, readSettings, recordedIds, sighted, stayDetached, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
+import { decisionReply, endReply, type AnswerWay, type Standing } from './told.ts'
 import { readKeptGuards, writeKeptGuards } from './restarted.ts'
 import { removeKit, sessionKit, sweepKits, writeUnguarded } from './skills.ts'
 import { WorkQueueLookup, askedProviders, type FindProviders } from './workQueue.ts'
@@ -3138,10 +3139,11 @@ export class Runs {
          person answers (`keepDecision`) or the agent asks a newer one; how a later turn ended is the other. */
       this.toldAdopted.delete(hit.id)
       if (end.event === DECISION_EVENT) {
-        this.keepDecision(projectPath, hit.id, { ...end, at: this.now() })
-        return toldReply({ kind: told.kind, label: end.label ?? words }, false)
+        const asked = { ...end, at: this.now() }
+        this.keepDecision(projectPath, hit.id, asked)
+        return decisionReply(words, this.decisionStands(projectPath, hit.id, asked.at), this.answerWay(token, projectPath, hit.id))
       }
-      this.toldAdopted.set(hit.id, {
+      const row: ActivityRow = {
         id: hit.id,
         state: end.state,
         label: clip((end.label ?? entry?.label ?? '').replace(/\s+/g, ' ').trim() || 'OpenCode session', ACTIVITY_LABEL),
@@ -3151,10 +3153,14 @@ export class Runs {
         ...(end.event ? { event: end.event } : {}),
         ...(question ? { question } : {}),
         project: projectPath,
-      } as ActivityRow)
+      }
+      this.toldAdopted.set(hit.id, row)
       while (this.toldAdopted.size > 64) this.toldAdopted.delete(this.toldAdopted.keys().next().value!)
       this.changed()
-      return toldReply({ kind: told.kind, label: end.label ?? words }, false)
+      const listed = this.activity(projectPath)
+      /* A line the conversation already has by its state stands instead of this one (`activityRows`). */
+      const stands = !listed.includes(row) ? (listed.some((one) => one.id === hit.id) ? 'state' : 'nowhere') : this.shownIn(projectPath) ? 'now' : 'kept'
+      return endReply(told.kind, stands)
     }
     return null
   }
@@ -3172,9 +3178,50 @@ export class Runs {
     if (!run) return null
     /* A decision's question is shown whole (protocol 2.55.0: up to the item's question limit, said by `readTellFinished`). */
     const words = label.replace(/\s+/g, ' ').trim().slice(0, kind === 'needs-decision' ? 1000 : 120)
+    if (run.secret === null) return this.tellUnheard(run, token, kind as TurnKind, words, choices)
     run.told = { event: kind, label: words || (kind === RESEARCH_COMPLETE_EVENT ? run.label || 'Research' : ''), ...(choices.length ? { choices: [...choices] } : {}), at: this.now() }
-    if (run.secret !== null && kind === RESEARCH_COMPLETE_EVENT && run.agents.size) return 'Noted. The person is told “Research complete” when this turn ends, or when the subagent saying this finishes.'
-    return toldReply({ kind: kind as TurnKind, label: run.told.label }, run.secret !== null)
+    if (kind === RESEARCH_COMPLETE_EVENT && run.agents.size) return 'Noted. The person is told “Research complete” when this turn ends, or when the subagent saying this finishes.'
+    const way = this.answerWay(token, run.projectPath, run.settled ?? run.id)
+    return kind === DECISION_EVENT && way !== 'typed' ? decisionReply(run.told.label, 'turn-end', way) : toldReply({ kind: kind as TurnKind, label: run.told.label }, true)
+  }
+
+  /**
+   * `tell_finished` in a session this module runs and whose turns' ends it does not hear (no `secret`:
+   * a copy of the program that cannot report). There is no turn's end to wait for: a decision is its
+   * Inbox item at once, kept as any other. Anything else is not kept: the Inbox shows the session by
+   * its state.
+   */
+  private tellUnheard(run: Run, token: string, kind: TurnKind, words: string, choices: readonly string[]): string {
+    const id = run.settled ?? run.id
+    if (kind !== DECISION_EVENT) return endReply(kind, run.joined || this.activity(run.projectPath).some((row) => row.id === id) ? 'state' : 'nowhere')
+    const end = turnEnd({ told: { kind, label: words, ...(choices.length ? { choices: [...choices] } : {}) }, waking: 0 })
+    run.decision = { ...end, at: this.now() }
+    if (run.settled) this.keepDecision(run.projectPath, run.settled, run.decision)
+    else this.changed()
+    return decisionReply(words, this.decisionStands(run.projectPath, id, run.decision.at), this.answerWay(token, run.projectPath, id))
+  }
+
+  /** Where a conversation's question, kept at `at`, stands with the person. */
+  private decisionStands(projectPath: string, id: string, at: number): Standing {
+    if (!this.activity(projectPath).some((row) => row.id === `${id}:decision` && row.since === at)) return 'nowhere'
+    return this.shownIn(projectPath) ? 'now' : 'kept'
+  }
+
+  /** Whether a page in Kehikot passes this project's list on to the Inbox now. One that begins later is handed it as it stands (`subscribe`). */
+  private shownIn(projectPath: string): boolean {
+    return [...this.followers].some((one) => one.notices && one.activity !== undefined && (one.project ?? projectPath) === projectPath)
+  }
+
+  /** How an answer from the Inbox gets back to the conversation `token` is, by what delivery does with it (`deliverySessions`, `resumeFor`). */
+  private answerWay(token: string, projectPath: string, id: string): AnswerWay {
+    /* The host reads a session's messages by its place: none, and nothing is ever delivered. */
+    if (!this.placeOf(token, projectPath)) return 'unreachable'
+    const wake = readSettings(projectPath).wakeOnMessages
+    const run = this.runOf(id)
+    const here = run !== null && run.token !== null && (run.joined === null || run.owned)
+    if (!here) return wake ? 'elsewhere' : 'elsewhere-waits'
+    if (!wake) return 'waits'
+    return run?.copyOf ? 'copy' : 'typed'
   }
 
   /**
