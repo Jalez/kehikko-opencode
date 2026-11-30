@@ -36,5 +36,15 @@ describe('the page', () => {
     /* The server's files are the server's: the page takes types from them, and names from ids.ts. */
     const server = modules.filter((id) => /\/(folders|settings|manifest|live|doors|program|record)\.ts$/.test(id) && !id.includes('node_modules'))
     expect(server).toEqual([])
+    /* What this page shares with the other agent modules is in it, from the package, and compiled
+       against this module's own protocol: a second copy would be a second mailbox. */
+    const kit = modules.filter((id) => id.includes('/node_modules/kehikot-agent-kit/'))
+    expect(kit.map((id) => id.split('/node_modules/kehikot-agent-kit/')[1]).sort()).toEqual([
+      'dist/page/frames.js',
+      'dist/page/keep-last.js',
+      'dist/page/let-go.js',
+      'dist/page/settle-size.js',
+    ])
+    expect(modules.filter((id) => id.endsWith('/kehikot-module-protocol/dist/client/mailbox.js')).length).toBe(1)
   }, 60_000)
 })

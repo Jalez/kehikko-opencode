@@ -316,7 +316,7 @@ export function Sessions({
   containers?: string
   /** One thing another module asked to have shown here (`context.show`, protocol 2.28.0): an agent session. */
   show?: SharedShow | null
-  /** What the host's revealed header and footer cover of the page (protocol 2.42.0), for the view on screen. See `view/keep-last.ts`. */
+  /** What the host's revealed header and footer cover of the page (protocol 2.42.0), for the view on screen. See `kehikot-agent-kit/page/keep-last`. */
   covered?: Covered
   /**
    * Whether the host has this page on screen (protocol 2.44.0, `kehikot.visible`). A page the host

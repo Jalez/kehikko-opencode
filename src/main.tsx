@@ -8,12 +8,12 @@ import 'kehikot-module-protocol/client'
    throws is said to the host; a missing root is said too, rather than left blank. */
 import { mountPage } from 'kehikot-module-protocol/client/mount'
 import { App } from './app.tsx'
-import { keepFramesComing } from './view/frames.ts'
+import { keepFramesComing } from 'kehikot-agent-kit/page/frames'
 
 /* Before anything on this page asks for a frame. WebKit serves a framed page
    one animation frame every ten seconds in some states, and xterm draws only
    inside one; from here on a frame that is owed is drawn from a one-shot
-   timer instead. `src/view/frames.ts` is Terminal's, with its measurements. */
+   timer instead. `kehikot-agent-kit/page/frames` has the measurements. */
 keepFramesComing()
 
 mountPage('root', <App />)

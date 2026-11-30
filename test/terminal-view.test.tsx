@@ -185,7 +185,7 @@ afterEach(() => {
    `mock.module` holds for the whole run. The query is what makes this the real file. */
 const real = '../src/view/terminal-view.tsx?real'
 const { TerminalView } = (await import(real)) as typeof import('../src/view/terminal-view.tsx')
-const { SETTLE_MS } = await import('../src/view/settle-size.ts')
+const { SETTLE_MS } = await import('kehikot-agent-kit/page/settle-size')
 type Target = import('../src/view/terminal-view.tsx').Target
 
 const turn = (ms = 0) => act(() => new Promise((done) => setTimeout(done, ms)))
