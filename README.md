@@ -158,7 +158,7 @@ write it, and opencode.ai/docs (CLI, server, config, plugins, skills, MCP server
 | Install helper | **done** | Homebrew tap when Homebrew is here, else the vendor installer with `--no-modify-path`; never sudo |
 | Icon | **adapted** | `lucide:message-square-code`: the protocol has no OpenCode mark |
 | Sessions started outside Kehikot (`sessions` lists them, Connect) | **done** | read from OpenCode's database |
-| Adopting an item with its conversation (protocol 2.88.0: `conversations.finder`, `agent.tasks`) | **done, weaker finding** | host-only routes (`vouchHost`, adopt.ts). `find` reads only the session listing it already reads: `mentioned` (the ref, the change's address or its branch in a conversation's title or first or last prompt) and `folder`; OpenCode records no git branch and this module reads no tool calls, so never `created`, `pushed` or `branch`. `bring` is `/kehikot-here`'s write as a compare-and-set. `start` starts a new conversation with the brief as OpenCode's `--prompt` and answers the id OpenCode names; `/app?session=<id>` shows it alone |
+| Adopting an item with its conversation (protocol 2.88.0: `conversations.finder`, `agent.tasks`) | **done, weaker finding** | host-only routes (`vouchHost`, adopt.ts). `find` reads only the session listing it already reads: `mentioned` (the ref, the change's address or its branch in a conversation's title or first or last prompt) and `folder`; OpenCode records no git branch and this module reads no tool calls, so never `created`, `pushed` or `branch`. `bring` is `/kehikot-here`'s write as a compare-and-set. `start` starts a new conversation with the brief as OpenCode's `--prompt` and reports the id OpenCode names; one not taken within two minutes, or by an OpenCode without this module's plugin, is reported as failed with what to do, and its session stays open; `/app?session=<id>` shows it alone |
 | `/kehikot-here` and notes in a conversation started outside Kehikot | **not possible without global writes** | would need the plugin in `~/.config/opencode/plugins`, which this module never writes |
 | Skills kept "everywhere" for conversations outside Kehikot | **not done** | given to this module's sessions only; OpenCode also reads `~/.claude/skills`, where the host keeps Claude Code's |
 | Using `opencode serve` + `attach` so sessions outlive the module | **not done** | possible (the server API would also give state without a plugin), but the TUI owns its server today; kept to one process per session like Codex |
@@ -258,6 +258,13 @@ sst/opencode), and the stand-in was made to do the same.
   `PermissionRequest`, `AskUser` waiting. A line that starts no turn (no `chat.message`) counts as
   back at the prompt after five quiet seconds. The Inbox state is unchanged: `Ready` is no state.
 - **The stand-in keeps the same status list** and answers `client.session.status()` from it.
+
+- **A task's first prompt.** `--prompt` is set in the home screen's prompt box and submitted once, when
+  its data and models are ready (`tui/src/routes/home.tsx`, `sent`). With no model to use, `submit`
+  (`component/prompt/index.tsx`) sends nothing, leaves the words in the box and opens the dialog to connect
+  a provider; they are not submitted again by itself. So for OpenCode the person sends a task after
+  answering that. A value that starts with a dash is not taken (yargs), so such a brief is led by
+  `Task: `. OpenCode asks nothing about trusting a folder.
 
 To check on the first real run: that `client.session.status()` answers from a plugin in TUI mode at
 start, with the resumed session absent.

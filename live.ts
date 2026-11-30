@@ -306,11 +306,13 @@ const ASLEEP_FOR = 24 * 60 * 60_000
 /** How long a session resumed for a message is given to come to its prompt before what came is typed. */
 const RESUME_READY_MS = 60_000
 /**
- * How long a task's new conversation is given for OpenCode to name it, and how often that is asked
- * (`startTask`). After it, one still running is reported started under its run's id (protocol 2.99.0):
- * it is under way, and filed under its place once it names the conversation.
+ * How long a task's new conversation is given to take its brief, and how often that is asked
+ * (`startTask`). Two minutes: a computer full of builds takes OpenCode well past the 10 s this was to
+ * boot, and a start called failed too early is started again while the first one works. Still bounded,
+ * for somebody is to be told that it asks something, and far under the hour the host keeps a task for
+ * its report. However late it names the conversation, that is filed under its place then.
  */
-const TASK_WAIT = 10_000
+export const TASK_WAIT = 120_000
 const TASK_EVERY = 250
 /**
  * A line sent to a session and taken: how long a sighting of the prompt has to come after the line
@@ -593,6 +595,10 @@ export interface Run {
   label: string
   /** How many times the program has been asked what this session is called. Bounded: some never have a first prompt. */
   asked: number
+  /** Started with a task's brief on its command line (`Opening.prompt`): OpenCode holds it until it is sent, and it ends with the process. */
+  briefed?: true
+  /** That task's title: its conversation's label once OpenCode names it (`settle`). */
+  title?: string
   /** Whether a person has typed anything into it. The emulator's own replies do not count (see `input.ts`). */
   touched: boolean
   /** When the program last printed, a person last typed, or the last person looked away: what `QUIET_REST` counts from when nothing is known. */
@@ -1266,7 +1272,7 @@ export interface RunsOptions {
   host?: string | null
   /** Asks the host who provides the work queue (`askedProviders`, protocol 2.81.0); a test stands one in. Absent: none is provided. */
   services?: FindProviders
-  /** How long `startTask` waits for OpenCode to name a task's conversation (`TASK_WAIT`); a test gives less. */
+  /** How long `startTask` waits for OpenCode to take a task's brief (`TASK_WAIT`); a test gives less. */
   taskWait?: number
 }
 
@@ -2175,27 +2181,25 @@ export class Runs {
   }
 
   /** A task's title as its conversation's label, until its program gives it one of its own. */
-  private entitle(run: Run, title: string): void {
+  private entitle(session: string, title: string): void {
     const said = title.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, LABEL_CHARS)
-    if (!said || !run.settled) return
-    const session = run.settled
+    if (!said) return
     this.titles.set(session, said)
     while (this.titles.size > 256) this.titles.delete(this.titles.keys().next().value!)
-    run.label = said
-    markSession(run.projectPath, session, (entry) => {
-      if (entry.label === said) return false
-      entry.label = said
-      return true
-    })
-    this.changed()
   }
 
   /**
    * A new conversation for one of Kehikot's own tasks (protocol 2.88.0, `agent.tasks`): started the
    * way a place starts one (`start`), with no viewer, filed under `place` once OpenCode names it
-   * (`settle`, `born`), and fed `brief` as its first prompt. OpenCode chooses the id when that prompt
-   * is sent, so this waits for it — the id `conversations.finder` and the view use — and says why
-   * not when it does not come. A conversation that names itself later is still filed under `place`.
+   * (`settle`, `born`), and fed `brief` as its first prompt.
+   *
+   * The brief is the first prompt on the command line, which OpenCode puts in its own prompt box and sends
+   * once, when it is ready: nothing is typed here, so nothing is ever typed into what it asks first. It has
+   * taken it when its plugin named the conversation and OpenCode recorded it, or reported a turn
+   * (`hadTurn`). One that has not within the wait is a failure, in words, and goes on running for the person.
+   * With no provider connected OpenCode asks for one, does not send the brief and leaves it in the box
+   * (README, "A task's first prompt"), so there the person sends it. One that ends first takes the brief
+   * with it. An OpenCode without this module's plugin names nothing, and its task is a failure that says so.
    */
   async startTask(projectPath: string, place: NamedPlace, brief: string, title: string, given?: string): Promise<{ ok: true; session: string } | { ok: false; why: string }> {
     const root = projectRoot(projectPath)
@@ -2209,23 +2213,27 @@ export class Runs {
       place,
       session: null,
       unwatched: true,
-      prompt: brief,
+      /* A value that starts with a dash is not taken for `--prompt`: it would be read as a flag. */
+      prompt: brief.trimStart().startsWith('-') ? `Task: ${brief}` : brief,
       cols: 120,
       rows: 40,
     })
     if ('code' in run) return { ok: false, why: run.why }
+    run.title = title
     this.log(`opencode: started ${run.id} in ${root.value} for a task of Kehikot's${title ? ` (${title.slice(0, 80)})` : ''}`)
-    for (let tries = Math.ceil((this.options.taskWait ?? TASK_WAIT) / TASK_EVERY); tries > 0 && !run.ended; tries -= 1) {
-      if (!run.settled) await this.settle(run).catch(() => {})
-      if (run.settled) {
-        this.entitle(run, title)
-        return { ok: true, session: run.settled }
-      }
+    const wait = this.options.taskWait ?? TASK_WAIT
+    const until = this.now() + wait
+    for (;;) {
+      const ended = run.ended
+      await this.settle(run).catch(() => {})
+      if (hadTurn(run)) return { ok: true, session: run.settled ?? run.id }
+      if (ended) return { ok: false, why: `${this.program.name} ended before it took the task. Start the task again.` }
+      if (this.now() >= until) break
       await new Promise((done) => setTimeout(done, TASK_EVERY))
     }
-    if (run.ended) return { ok: false, why: `${this.program.name} ended before it started the conversation.` }
-    /* Running and not named yet: it is under way (its run is found by its id), and filed under its place once it names it. */
-    return { ok: true, session: run.id }
+    this.log(`opencode: ${run.id} has not said within ${Math.round(wait / 1000)} s that it took its task`)
+    if (run.secret === null) return { ok: false, why: `This ${this.program.name} does not tell Kehikot what it does (it takes no plugin for one session), so it is not known whether it took the task. Open the conversation and look before starting it again.` }
+    return { ok: false, why: `${this.program.name} has not said that it took the task. It may be asking you something first, such as to connect a provider. Open the conversation and answer it; if the task is then still in its prompt box, press Enter to send it. If it ends first, start the task again.` }
   }
 
   /**
@@ -2945,6 +2953,7 @@ export class Runs {
       statusTaken: 0,
       idleAt: 0,
       prompt: emptyPrompt(),
+      ...(asked.prompt && !settled ? { briefed: true as const } : {}),
     }
     this.runs.set(id, run)
     this.keepWatching()
@@ -3030,6 +3039,8 @@ export class Runs {
       for (const viewer of run.viewers) viewer.say({ exists: true, session: run.settled })
     }
     run.asked += 1
+    if (run.title) this.entitle(run.settled, run.title)
+    delete run.title
     const known = (await this.program.sessions(run.projectPath, [run.settled])).find((one) => one.id === run.settled)
     const label = this.titled(run.settled, known)
     if (run.place) {
@@ -3647,6 +3658,8 @@ export class Runs {
          session that is done: putting it away would kill that work. It goes on being kept until the
          program says otherwise — its next turn ends with the count — or a person ends it. */
       if (run.background > 0) continue
+      /* A task's conversation that has not taken its brief is asking the person something first: ended, the brief goes with it. */
+      if (run.briefed && !hadTurn(run)) continue
       const finished = run.state === 'finished'
       const quietFor = this.now() - (finished ? Math.max(run.stateSince, run.attendedAt) : run.stirredAt)
       if (quietFor < this.quiet) continue
@@ -3664,7 +3677,8 @@ export class Runs {
     run.viewers.delete(viewer)
     run.joining.delete(viewer)
     if (run.looking.delete(viewer) && run.looking.size === 0) this.left(run)
-    if (run.what !== 'session' || run.ended || run.viewers.size + run.joining.size > 0 || run.touched || run.settled || run.idle) return
+    /* Never one started with a task's brief: it holds that, whether or not it has been recorded yet. */
+    if (run.what !== 'session' || run.ended || run.viewers.size + run.joining.size > 0 || run.touched || run.settled || run.briefed || run.idle) return
     run.idle = setTimeout(() => {
       run.idle = null
       if (run.ended || run.viewers.size + run.joining.size > 0 || run.touched) return

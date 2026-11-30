@@ -236,8 +236,7 @@ export async function bring(asked: { project: string; session: string; to: Conve
 /**
  * `start`, answered at once (protocol 2.99.0): declined when the folder is no project or OpenCode is not
  * installed, else ACCEPTED under the id its run will have, and OpenCode is started after the answer — it
- * boots and is waited for until it names the conversation (up to a minute), which was far longer than
- * the host waits: the person was told OpenCode did not answer while the conversation started anyway.
+ * boots and is waited for until it has taken the brief (`TASK_WAIT`), far longer than the host waits: the person was told OpenCode did not answer while the conversation started anyway.
  * What it came to goes to the host as `tasks.report`, which says a failure in the person's Inbox.
  */
 export async function start(asked: { project: string; brief: string; place: ConversationPlace | null; title: string }, needs: AdoptNeeds): Promise<AgentTaskStartResult> {
@@ -249,7 +248,7 @@ export async function start(asked: { project: string; brief: string; place: Conv
     id,
     async () => {
       const started = await needs.start(root.value, namedPlace(asked.place), asked.brief, asked.title, id)
-      return started.ok ? { ok: true, conversation: started.session } : { ok: false, why: started.why.slice(0, REASON_CHARS) }
+      return started.ok ? { ok: true, conversation: started.session } : { ok: false, why: started.why.slice(0, LIMITS.REASON) }
     },
     { module: ID, ...needs.report, log: needs.report?.log ?? ((line) => console.log(`opencode: ${line}`)) },
   )

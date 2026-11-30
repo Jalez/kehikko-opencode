@@ -6,7 +6,14 @@
  * (program.ts). It calls no model provider: an "answer" is a fixed line.
  *
  *   --version, --help          what `supports` reads. STANDIN_VERSION sets the version; STANDIN_OLD=1: no `--session`.
- *   [--session <id>] [--model m] [--agent a]   a session. A new one has no id until its first line, as the real one.
+ *   [--session <id>] [--model m] [--agent a] [--prompt words]   a session. A new one has no id until its first line, as the real one.
+ *
+ * `--prompt` (tui/src/routes/home.tsx at v1.19.5) is put in the prompt box and sent once, when it is
+ * ready; like yargs, a value that starts with a dash is not taken. STANDIN_ASKS=1: no provider is
+ * connected, so what is sent is refused, stays in the box, and a dialog asks to connect one (`submit` in
+ * component/prompt/index.tsx); it is not sent again by itself. In the dialog an empty line or `1` connects,
+ * anything else closes it; Enter sends what is in the box. Every line the DIALOG read is kept in
+ * `asked-heard` beside its database, so a test sees what was typed into it.
  *
  * Typed lines (one per line on standard input):
  *
@@ -21,7 +28,7 @@
  *   /exit                  ends
  */
 import { Database } from 'bun:sqlite'
-import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -58,6 +65,8 @@ const flag = (name: string, short?: string): string | null => {
 const data = join(process.env.XDG_DATA_HOME || join(process.env.HOME ?? '/tmp', '.local', 'share'), 'opencode')
 mkdirSync(data, { recursive: true })
 const db = new Database(process.env.OPENCODE_DB?.startsWith('/') ? process.env.OPENCODE_DB : join(data, 'opencode.db'))
+/* As the real one waits for a reader: without it a read of the database as it writes ends this. */
+db.run('pragma busy_timeout = 5000')
 db.run(`create table if not exists session (id text primary key, project_id text not null, parent_id text, slug text not null, directory text not null, title text not null, version text not null, cost real not null default 0, time_created integer not null, time_updated integer not null, time_archived integer)`)
 db.run(`create table if not exists message (id text primary key, session_id text not null, time_created integer not null, time_updated integer not null, data text not null)`)
 db.run(`create table if not exists part (id text primary key, message_id text not null, session_id text not null, time_created integer not null, time_updated integer not null, data text not null)`)
@@ -178,11 +187,37 @@ async function drain(): Promise<void> {
       if (at < 0) break
       const typed = buffer.slice(0, at).trim()
       buffer = buffer.slice(at + 1)
-      if (typed) await handle(typed)
+      if (dialog) answerDialog(typed)
+      else if (typed || box) await send(box ? `${box}${typed}` : typed)
     }
   } finally {
     busy = false
   }
+}
+
+/* What is in its prompt box and not sent, and whether its dialog is up. */
+let box = ''
+let dialog = false
+const connected = join(data, 'connected')
+const needs = () => Boolean(process.env.STANDIN_ASKS) && !existsSync(connected)
+
+function answerDialog(typed: string): void {
+  appendFileSync(join(data, 'asked-heard'), `${typed}\n`)
+  dialog = false
+  if (typed === '' || typed === '1') writeFileSync(connected, '')
+  out('> ')
+}
+
+/** Enter at the prompt, with no provider: nothing is sent, the words stay in the box, and it asks. */
+async function send(words: string): Promise<void> {
+  if (needs() && words !== '/exit') {
+    box = words
+    dialog = true
+    out('Connect a provider: 1. Connect  2. Close\n')
+    return
+  }
+  box = ''
+  await handle(words)
 }
 
 async function handle(typed: string): Promise<void> {
@@ -243,4 +278,13 @@ async function handle(typed: string): Promise<void> {
   await answer(id)
   await idle(id)
   out('> ')
+}
+
+/* `--prompt`, only on its home screen: a new session. */
+const prompt = session ? null : flag('--prompt')
+if (prompt && !prompt.startsWith('-')) {
+  busy = true
+  await send(prompt)
+  busy = false
+  void drain()
 }

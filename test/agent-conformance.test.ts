@@ -1,5 +1,7 @@
-import { afterAll, test } from 'bun:test'
+import { afterAll, beforeAll, test } from 'bun:test'
 import { chmodSync, copyFileSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 
@@ -29,6 +31,23 @@ const dir = () => {
 }
 afterAll(() => {
   for (const one of made) rmSync(one, { recursive: true, force: true })
+})
+
+/** This module's own doors on a port the system gave: where a session's program says, through its plugin, that it took its task. */
+let server: Server
+beforeAll(async () => {
+  server = createServer((request, response) => {
+    const url = new URL(request.url ?? '/', 'http://127.0.0.1')
+    request.resume()
+    void answer(request.method ?? 'GET', url.pathname, url.searchParams, null, String(request.headers['x-module-ticket'] ?? '')).then((reply) => response.writeHead(reply?.status ?? 404).end())
+  })
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+  const { port } = server.address() as AddressInfo
+  theRuns().port = () => port
+})
+afterAll(() => {
+  theRuns().port = () => null
+  server.close()
 })
 
 
