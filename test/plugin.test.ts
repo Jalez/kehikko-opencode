@@ -493,7 +493,7 @@ describe('what the plugin says, and to whom', () => {
     const sent: unknown[] = []
     const client = { session: { promptAsync: async (asked: unknown) => void sent.push(asked) } }
     await plugin({ client, env: env({ KEHIKOT_OPENCODE_SAY: 'Kehikot restarted while you were working.', KEHIKOT_OPENCODE_SAY_TO: SESSION }) })
-    await new Promise((done) => setTimeout(done, 20))
+    while (!sent.length) await new Promise((done) => setTimeout(done, 5))
     expect(sent).toEqual([{ path: { id: SESSION }, body: { parts: [{ type: 'text', text: 'Kehikot restarted while you were working.' }] } }])
     sent.length = 0
     await plugin({ client })
