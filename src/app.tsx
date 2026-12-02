@@ -14,7 +14,8 @@ import { api as realApi, type Api } from './api.ts'
 import { NoConversationBar } from './view/bar.tsx'
 import { ToldPanel } from './view/told.tsx'
 import type { Told } from './api.ts'
-import { DISCONNECT, MAKE_OWN, NOT_CONNECTED, RESUME, TOLD, VIEW, connected, disconnectedLine, itemSession, resumeToggle, showStep, viewHeader, NEW } from './view/conversations.ts'
+import { DISCONNECT, MAKE_OWN, NOT_CONNECTED, NOT_OPENED, RESUME, TOLD, VIEW, asksLive, connected, disconnectedLine, itemSession, landingStep, resumeToggle, showStep, viewHeader, NEW } from './view/conversations.ts'
+import type { Landed } from 'kehikot-agent-kit/page/land-on'
 import { ElsewhereQuestion } from './view/elsewhere.tsx'
 import { FOOT, SAID_MS, WORKING, footerItems, type FooterState } from './view/footer.ts'
 import { ContextLine } from './view/meter.tsx'
@@ -34,7 +35,7 @@ import {
   type Standing as Place,
   type View,
 } from './view/places.ts'
-import { TerminalView, type Said, type Standing } from './view/terminal-view.tsx'
+import { TerminalView, keyGate, type Said, type Standing } from './view/terminal-view.tsx'
 import { TaskView, taskSession } from './view/task-view.tsx'
 import { findSlot, type FindSlot } from 'kehikot-module-protocol/client/find'
 import { Button } from '@/components/ui/button'
@@ -117,6 +118,13 @@ export interface Hosted {
   expand?: () => Promise<unknown>
 }
 
+/** Go to it (protocol 2.120.0): what the page that hears `kehikot.opened` reads of the view that lands. */
+export interface GoTo {
+  lander: MutableRefObject<((question: string | null, live: boolean) => Landed | null) | null>
+  view: MutableRefObject<string | null>
+  doings: MutableRefObject<readonly ActivityItem[]>
+}
+
 /** Whether the host's greeting says it takes `activity.set`, and so makes notices from it. */
 export function holdsActivity(answers: readonly string[] | null | undefined): boolean {
   return Array.isArray(answers) && answers.includes('activity.set')
@@ -129,6 +137,11 @@ export function App() {
   /* What to show: the newest of the host's `context.show` and an item the person opened. */
   const openedSeq = useRef(0)
   const [shown, setShown] = useState<SharedShow | null>(null)
+  /* Go to it (protocol 2.120.0): what lands on the question in the view on screen (`TerminalView`), and
+     what the page and the Inbox's item last said, read when the conversation has come on screen. */
+  const goTo = useMemo<GoTo>(() => ({ lander: { current: null }, view: { current: null }, doings: { current: [] } }), [])
+  const { lander, view: viewNow, doings: doingsNow } = goTo
+  const landingTimer = useRef<ReturnType<typeof setInterval> | null>(null)
   const host = useHost(ID, {
     /* Answered at once and always no: a terminal holds a session, not a
        document with anchors, and silence would make every reference pointing
@@ -143,9 +156,29 @@ export function App() {
     /* The person opened one of this module's Inbox items and the host has come to its place (protocol
        2.35.0): that conversation is put on screen, as an ask to show it is — which is them looking at
        it, and its "needs you" goes. One of another place is left alone. */
-    onOpened: ({ item }) => {
+    onOpened: ({ item, go, land }) => {
       const session = itemSession(item)
       if (session) setShown({ subject: 'agent-session', id: session, at: `opened-${Date.now()}-${++openedSeq.current}` })
+      /* Go to it (protocol 2.120.0): once that conversation is on screen, the question is landed on where
+         its screen allows, and where it landed is said, once. Nothing is typed. */
+      if (!go) return
+      keyGate.arm()
+      if (landingTimer.current) clearInterval(landingTimer.current)
+      if (!session) {
+        land('none', NOT_OPENED)
+        return
+      }
+      const question = doingsNow.current.find((one) => one.id === item)?.question?.text ?? null
+      const started = Date.now()
+      landingTimer.current = setInterval(() => {
+        const landed = viewNow.current === session && lander.current ? lander.current(question, asksLive(item)) : null
+        const said = landingStep(landed, Date.now() - started)
+        if (!said) return
+        if (landingTimer.current) clearInterval(landingTimer.current)
+        landingTimer.current = null
+        if (said.landed === 'question') land('question')
+        else land(said.landed, said.why)
+      }, 250)
     },
   }, {
     /* The kept view (protocol 2.70.0): every switch and toggle here is either which conversation is on
@@ -197,7 +230,7 @@ export function App() {
   /* One conversation on its own, for one of Kehikot's tasks (`agent.tasks`' view): no greeting needed. */
   const task = useMemo(() => taskSession(window.location.search), [])
   if (task) return <TaskView session={task} theme={host.theme} onDrawn={host.ready} />
-  return <Sessions theme={host.theme} at={at} cover={cover} hosted={hosted} canvasEpic={epic} containers={containers} show={shown} covered={host.covered} visible={host.visible} finder={finder} onFound={host.findResult} onDrawn={host.ready} />
+  return <Sessions theme={host.theme} at={at} cover={cover} hosted={hosted} canvasEpic={epic} containers={containers} show={shown} covered={host.covered} visible={host.visible} finder={finder} onFound={host.findResult} onDrawn={host.ready} goTo={goTo} />
 }
 
 /**
@@ -289,7 +322,13 @@ export function Sessions({
   finder,
   onFound,
   onDrawn,
+  goTo,
 }: {
+  /**
+   * Go to it from the Inbox (protocol 2.120.0): where the view on screen puts what lands on a question,
+   * and where this tells the page which conversation is on screen and what the sessions are doing.
+   */
+  goTo?: GoTo
   /**
    * The page is drawn (protocol 2.70.0, the host's `ready()`): the first of a session's bytes on
    * screen, or a page that has no terminal to wait for. Never gated on being visible: the host keeps
@@ -372,6 +411,7 @@ export function Sessions({
   const typer = useRef<((text: string) => boolean) | null>(null)
   /** What the sessions are doing, as the server last listed it: what the tile reads (protocol 2.58.0). */
   const [doings, setDoings] = useState<ActivityItem[]>([])
+  if (goTo) goTo.doings.current = doings
   /** The page's own size, and whether it is small enough for the tile. */
   const size = useTileSize(tileSize)
   /** "Show here", on a host that cannot show the container large: the conversation in the small box, until it grows. */
@@ -404,6 +444,7 @@ export function Sessions({
     return { ...read, sessions: read.sessions.map(now), others: read.others.map(now) }
   }, [read, states, contexts])
   const view = id !== null ? (views.find((one) => one.n === shownBy[id]) ?? null) : null
+  if (goTo) goTo.view.current = view?.session ?? null
 
   /* The canvas moved, or something changed that the list should reflect. */
   const project = at?.projectPath ?? null
@@ -1141,7 +1182,7 @@ export function Sessions({
                 watched={visible && one.n === view?.n}
                 onStanding={(next) => stood(one, next)}
                 onSaid={(heard) => said(one, heard)}
-                {...(shown ? { commands, typer, finder, onFound } : {})}
+                {...(shown ? { commands, typer, finder, onFound, ...(goTo ? { lander: goTo.lander } : {}) } : {})}
                 onDrawn={onDrawn}
                 background={shown && tiled}
               />

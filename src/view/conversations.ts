@@ -1,4 +1,5 @@
 import type { HeaderItemInput } from 'kehikot-module-protocol'
+import type { Landed } from 'kehikot-agent-kit/page/land-on'
 
 import type { Listing, Row } from '../../doors.ts'
 import { MARKS, ago } from './places.ts'
@@ -236,4 +237,30 @@ export function showStep(
 export function itemSession(item: string): string | null {
   const bare = item.replace(/^(?:cut-off|resumed):/, '').replace(/:(?:decision|refused|agent:.*)$/, '')
   return bare.length > 0 && !bare.includes(':') ? bare : null
+}
+
+/**
+ * Whether an item's question is drawn by the program NOW, at the foot of its screen (protocol 2.120.0,
+ * Go to it): the session's own item while it waits for the person (a permission dialog). A decision or
+ * a refused action (`:decision`, `:refused`) was asked in the agent's reply, further up: it is searched for.
+ */
+export const asksLive = (item: string): boolean => itemSession(item) === item
+
+/** How long Go to it waits for its conversation to be on screen before it says it could not open it, in ms. */
+export const LAND_WITHIN_MS = 4000
+
+/** What Go to it says when the conversation did not come on screen in time. */
+export const NOT_OPENED = 'The conversation could not be opened here: it may be another place’s, or no longer this module’s.'
+
+/** What Go to it says back to the host (`land` of `kehikot.opened`, protocol 2.120.0). */
+export type Landing = { landed: 'question' } | { landed: 'conversation' | 'none'; why: string }
+
+/**
+ * One look while Go to it waits for its conversation (protocol 2.120.0): `landed` is what the view on
+ * screen did (`landOn`), null while the conversation is not on screen yet. Null back is "look again";
+ * past `LAND_WITHIN_MS` with nothing landed it is `none`, said, and never cleared by the host.
+ */
+export function landingStep(landed: Landed | null, waited: number): Landing | null {
+  if (landed) return landed.landed === 'question' ? { landed: 'question' } : { landed: 'conversation', why: landed.why }
+  return waited < LAND_WITHIN_MS ? null : { landed: 'none', why: NOT_OPENED }
 }

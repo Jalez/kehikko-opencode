@@ -1648,7 +1648,7 @@ describe('the activity list a page passes to the host', () => {
     expect(lists_).toEqual([[]])
     w.runs.heard(B, secretOf(w.ptys[0]!), 'UserPromptSubmit')
     expect(lists_.at(-1)).toEqual([
-      { id: B, state: 'working', label: expect.stringContaining(B.slice(-8)), place: { epic: 'thesis', parts: ['methods', 'results'], kehikko: '4072c9e5' }, since: run.stateSince, detail: 'working', project: dir },
+      { id: B, state: 'working', label: expect.stringContaining(B.slice(-8)), place: { epic: 'thesis', parts: ['methods', 'results'], kehikko: '4072c9e5' }, since: run.stateSince, detail: 'working', session: B, project: dir },
     ])
     w.runs.heard(B, secretOf(w.ptys[0]!), 'PermissionRequest')
     expect(lists_.at(-1)![0]).toMatchObject({ state: 'attention', detail: expect.stringContaining('waiting for you') })
@@ -1689,12 +1689,12 @@ describe('the activity list a page passes to the host', () => {
       expect(row()).toMatchObject({ state: 'done', label: 'Protocol audit', event: 'research-complete' })
     })
 
-    test('a decision with choices is attention, shows the question addressed to the session, as an item of its own', async () => {
+    test('a decision is attention, shows the question addressed to the session, with no choices, as an item of its own (protocol 2.120.0)', async () => {
       const { w, run, hear, row: turnRow, decisionRow: row, dir } = await going()
-      expect(w.runs.tellFinished(run.token!, 'needs-decision', 'Which branch?', ['main', 'release'])).toContain('Which branch?')
+      expect(w.runs.tellFinished(run.token!, 'needs-decision', 'Which branch?')).toContain('Which branch?')
       hear('Stop')
-      expect(row()).toMatchObject({ state: 'attention', event: 'needs-decision', label: 'Which branch?', detail: 'asks you to decide: answer here or in the session', project: dir })
-      expect(row()!.question).toEqual({ text: 'Which branch?', choices: ['main', 'release'], to: { module: 'kehikot.opencode', session: B } })
+      expect(row()).toMatchObject({ state: 'attention', event: 'needs-decision', label: 'Which branch?', detail: 'asks you to decide: answer in its conversation', session: B, project: dir })
+      expect(row()!.question).toEqual({ text: 'Which branch?', to: { module: 'kehikot.opencode', session: B } })
       expect(activityItemsSchema.safeParse(w.runs.activity()).success).toBe(true)
       /* The turn that asked it is that item, said once. */
       expect(turnRow()).toBeUndefined()
@@ -1702,7 +1702,7 @@ describe('the activity list a page passes to the host', () => {
 
     test('a decision stays through the turns that follow until the person answers', async () => {
       const { w, run, hear, row, decisionRow } = await going()
-      w.runs.tellFinished(run.token!, 'needs-decision', 'Merge now?', ['yes', 'no'])
+      w.runs.tellFinished(run.token!, 'needs-decision', 'Merge now?')
       hear('Stop')
       /* A module's note typed into it (a Queue report) wakes it, and that turn ends some other way: the question stays. */
       w.later(60_000)
@@ -1712,7 +1712,9 @@ describe('the activity list a page passes to the host', () => {
       expect(decisionRow()).toMatchObject({ state: 'attention', label: 'Merge now?' })
       w.runs.tellFinished(run.token!, 'done', 'read the report')
       hear('Stop')
-      expect(decisionRow()).toMatchObject({ state: 'attention', label: 'Merge now?', question: { text: 'Merge now?', choices: ['yes', 'no'] } })
+      /* Protocol 2.120.0: the question is text and the conversation it is answered in, no choices. */
+      expect(decisionRow()).toMatchObject({ state: 'attention', label: 'Merge now?', question: { text: 'Merge now?' }, session: B })
+      expect(decisionRow()!.question).not.toHaveProperty('choices')
       expect(row()).toMatchObject({ state: 'done' })
       /* The person types an answer and sends it: it goes. */
       w.later(60_000)
@@ -1752,7 +1754,7 @@ describe('the activity list a page passes to the host', () => {
       const { dir, w, run, hear, decisionRow } = await going()
       /* Now, as the records another test file left of these ids are older. */
       w.later(Date.now())
-      w.runs.tellFinished(run.token!, 'needs-decision', 'Merge now?', ['yes', 'no'])
+      w.runs.tellFinished(run.token!, 'needs-decision', 'Merge now?')
       hear('Stop')
       const asked = decisionRow()!
       expect(asked).toMatchObject({ label: 'Merge now?', place: expect.anything() })
@@ -1977,63 +1979,79 @@ describe('the activity list a page passes to the host', () => {
       /* Now, as the records another test file left of these ids are older. */
       w.later(Date.now())
       assign(dir, HERE, A)
-      w.runs.tellAdopted(tokenFor(dir, A, freshToken)!, 'needs-decision', 'Ship it?', ['yes', 'no'])
-      expect((await restarted(dir, [A])).rowOf(A)).toMatchObject({ label: 'Ship it?', question: { text: 'Ship it?', choices: ['yes', 'no'] } })
+      w.runs.tellAdopted(tokenFor(dir, A, freshToken)!, 'needs-decision', 'Ship it?')
+      const after = (await restarted(dir, [A])).rowOf(A)
+      expect(after).toMatchObject({ label: 'Ship it?', question: { text: 'Ship it?' }, session: A })
+      expect(after!.question).not.toHaveProperty('choices')
     })
 
     describe('what tell_finished answers is what was recorded', () => {
       const NOT_TOLD = 'is not told'
-      const WAIT = 'top now and wait'
+      /* Protocol 2.120.0: the person is notified and answers in the conversation; nothing is typed in for them. */
+      const NOT_NOTIFIED = /is not (?:told|notified)/
+      const WAIT = 'stop and wait'
+      const ANSWERED_HERE = 'answers here, in this conversation'
+      const OUTSIDE = 'runs outside Kehikot’s terminal: the person is notified and answers where it runs'
+      const NO_PLACE = 'belongs to no place in Kehikot, so the Inbox cannot take the person to it'
+      const NOW = 'The person is notified now that “Ship it?” needs their decision'
       /** A conversation this module does not run, placed, and its key. */
       const adopted = (dir: string) => {
         assign(dir, HERE, A)
         return tokenFor(dir, A, freshToken)!
       }
 
-      test('a run that reports: shown when the turn ends, and the answer is typed in', async () => {
+      test('a run that reports: notified when the turn ends, and answered here', async () => {
         const { w, run, hear, decisionRow } = await going()
         const said = w.runs.tellFinished(run.token!, 'needs-decision', 'Ship it?')!
-        expect(said).toContain('When this turn ends the person is shown “Ship it?”')
-        expect(said).toContain('typed in here')
-        expect(said).not.toContain(NOT_TOLD)
+        expect(said).toContain('When this turn ends the person is notified that “Ship it?” needs their decision')
+        expect(said).toContain(ANSWERED_HERE)
+        expect(said).not.toContain('typed in')
+        expect(said).not.toMatch(NOT_NOTIFIED)
         expect(decisionRow()).toBeUndefined()
         hear('Stop')
         expect(decisionRow()).toMatchObject({ label: 'Ship it?' })
       })
 
-      test('a run that reports, with “Messages wake an idle session” off: not typed in', async () => {
+      test('a run that reports, with “Messages wake an idle session” off: answered here all the same', async () => {
         const { dir, w, run } = await going()
         writeSettings(dir, { ...readSettings(dir), wakeOnMessages: false })
         const said = w.runs.tellFinished(run.token!, 'needs-decision', 'Ship it?')!
         expect(said).toContain('When this turn ends')
-        expect(said).toContain('is not typed in')
-        expect(said).toContain('until they prompt you here')
+        expect(said).toContain(ANSWERED_HERE)
+        expect(said).not.toContain('typed in')
+        expect(said).not.toContain('read_messages')
         expect(w.runs.deliverySessions().find((one) => one.key === B)).toMatchObject({ own: true, wake: false })
       })
 
-      test('a run taken off its place: no answer from the Inbox reaches it', async () => {
+      test('a run taken off its place: the Inbox cannot take the person to it, so it asks in its reply', async () => {
         const { dir, w, run } = await going()
         expect(detach(dir, placeKey(NAMED), B).ok).toBe(true)
         expect(w.runs.placeOf(run.token!, dir)).toBeNull()
-        expect(w.runs.tellFinished(run.token!, 'needs-decision', 'Ship it?')!).toContain('cannot reach this conversation')
+        const said = w.runs.tellFinished(run.token!, 'needs-decision', 'Ship it?')!
+        expect(said).toContain(NO_PLACE)
+        expect(said).toContain('ask the question in your reply')
       })
 
-      test('a run that is a copy beside another process: the copy is what is typed into', async () => {
+      test('a run that is a copy beside another process: answered in it, nothing typed into the copy', async () => {
         const { w, run } = await going()
         run.copyOf = { session: B, pid: 1, kind: 'interactive' } as unknown as Run['copyOf']
-        expect(w.runs.tellFinished(run.token!, 'needs-decision', 'Ship it?')!).toContain('typed into the copy')
+        const said = w.runs.tellFinished(run.token!, 'needs-decision', 'Ship it?')!
+        expect(said).toContain(ANSWERED_HERE)
+        expect(said).not.toContain('typed into')
       })
 
       test('a run that does not report: its decision is in the Inbox at once, kept in the record, and answered as any', async () => {
         const { dir, w, run, decisionRow } = await going()
         run.secret = null
-        const said = w.runs.tellFinished(run.token!, 'needs-decision', 'Ship it?', ['yes', 'no'])!
-        expect(said).toContain('“Ship it?” is in the person’s Inbox now')
-        expect(said).toContain('typed in here when it can be')
+        const said = w.runs.tellFinished(run.token!, 'needs-decision', 'Ship it?')!
+        expect(said).toContain(NOW)
+        expect(said).toContain(ANSWERED_HERE)
+        expect(said).toContain('ending with the question on its own line')
         expect(said).toContain(WAIT)
-        expect(said).not.toContain(NOT_TOLD)
-        expect(decisionRow()).toMatchObject({ label: 'Ship it?', question: { text: 'Ship it?', choices: ['yes', 'no'] } })
-        expect(keptOf(dir)).toMatchObject({ text: 'Ship it?', choices: ['yes', 'no'] })
+        expect(said).not.toMatch(NOT_NOTIFIED)
+        expect(decisionRow()).toMatchObject({ label: 'Ship it?', question: { text: 'Ship it?' }, session: B })
+        expect(decisionRow()!.question).not.toHaveProperty('choices')
+        expect(keptOf(dir)).toMatchObject({ text: 'Ship it?', choices: [] })
         /* The person sends something in it: answered, here and in the record. */
         run.state = 'working'
         w.later(1_000)
@@ -2052,34 +2070,35 @@ describe('the activity list a page passes to the host', () => {
         expect(w.runs.tellFinished(run.token!, 'done', 'checked')!).toContain(NOT_TOLD)
       })
 
-      test('a conversation run elsewhere, placed: in the Inbox now, and not typed in where it runs', async () => {
+      test('a conversation run elsewhere, placed: notified now, and answered where it runs', async () => {
         const { dir, w, lists_ } = await going()
         const said = w.runs.tellAdopted(adopted(dir), 'needs-decision', 'Ship it?')!
-        expect(said).toContain('“Ship it?” is in the person’s Inbox now')
-        expect(said).toContain('cannot be typed in where it runs now')
-        expect(said).toContain('read_messages, with your placeToken')
+        expect(said).toContain(NOW)
+        expect(said).toContain(OUTSIDE)
+        expect(said).not.toContain('read_messages')
         expect(said).toContain(WAIT)
-        expect(said).not.toContain(NOT_TOLD)
+        expect(said).not.toMatch(NOT_NOTIFIED)
         expect(lists_.at(-1)!.some((one) => one.id === `${A}:decision`)).toBe(true)
       })
 
-      test('run elsewhere, with “Messages wake an idle session” off', async () => {
+      test('run elsewhere, with “Messages wake an idle session” off: the same, the setting no longer matters', async () => {
         const { dir, w } = await going()
         writeSettings(dir, { ...readSettings(dir), wakeOnMessages: false })
         const said = w.runs.tellAdopted(adopted(dir), 'needs-decision', 'Ship it?')!
-        expect(said).toContain('is in the person’s Inbox now')
-        expect(said).toContain('turned off typing')
+        expect(said).toContain(NOW)
+        expect(said).toContain(OUTSIDE)
+        expect(said).not.toContain('turned off typing')
         expect(said).not.toContain('when the conversation is opened in Kehikot')
       })
 
-      test('run elsewhere, off every place: in the Inbox now, and no answer from there reaches it', async () => {
+      test('run elsewhere, off every place: notified now, and the Inbox cannot take the person to it', async () => {
         const { dir, w, lists_ } = await going()
         const token = adopted(dir)
         expect(detach(dir, placeKey(HERE), A).ok).toBe(true)
         const said = w.runs.tellAdopted(token, 'needs-decision', 'Ship it?')!
-        expect(said).toContain('is in the person’s Inbox now')
-        expect(said).toContain('cannot reach this conversation')
-        expect(said).not.toContain(NOT_TOLD)
+        expect(said).toContain(NOW)
+        expect(said).toContain(NO_PLACE)
+        expect(said).not.toMatch(NOT_NOTIFIED)
         expect(lists_.at(-1)!.some((one) => one.id === `${A}:decision`)).toBe(true)
         expect(w.runs.deliverySessions().some((one) => one.key === A)).toBe(false)
       })
@@ -2089,17 +2108,18 @@ describe('the activity list a page passes to the host', () => {
         const token = adopted(dir)
         detach(dir, placeKey(HERE), A)
         expect(ignore(dir, A).ok).toBe(true)
-        expect(w.runs.tellAdopted(token, 'needs-decision', 'Ship it?')!).toContain('the person is not told')
+        expect(w.runs.tellAdopted(token, 'needs-decision', 'Ship it?')!).toContain('the person is not notified')
         expect(lists_.at(-1)!.some((one) => one.id === `${A}:decision`)).toBe(false)
       })
 
-      test('run elsewhere, with a view of it open here: the view is not typed into', async () => {
+      test('run elsewhere, with a view of it open here: answered where it runs, the view not typed into', async () => {
         const { dir, w, run } = await going()
         const token = tokenFor(dir, B, freshToken)!
         run.token = null
         const said = w.runs.tellAdopted(token, 'needs-decision', 'Ship it?')!
-        expect(said).toContain('is in the person’s Inbox now')
-        expect(said).toContain('cannot be typed in where it runs now')
+        expect(said).toContain(NOW)
+        expect(said).toContain(OUTSIDE)
+        expect(said).not.toContain('typed in')
         expect(w.runs.deliverySessions().find((one) => one.key === B)).toMatchObject({ own: false })
         /* Done: the line it has by its state stands instead. */
         expect(w.runs.tellAdopted(token, 'done', 'checked')!).toContain('not these words')
@@ -2138,7 +2158,7 @@ describe('the activity list a page passes to the host', () => {
       const { dir, w, lists_ } = await going()
       assign(dir, HERE, A)
       const token = tokenFor(dir, A, freshToken)!
-      expect(w.runs.tellAdopted(token, 'needs-decision', 'Ship it?', ['yes', 'no'])).not.toBeNull()
+      expect(w.runs.tellAdopted(token, 'needs-decision', 'Ship it?')).not.toBeNull()
       const rows = () => lists_.at(-1)!.filter((one) => one.id === A || one.id === `${A}:decision`)
       expect(rows()).toEqual([expect.objectContaining({ id: `${A}:decision`, state: 'attention', label: 'Ship it?', question: expect.objectContaining({ text: 'Ship it?' }) })])
       w.runs.tellAdopted(token, 'done', 'checked the queue')

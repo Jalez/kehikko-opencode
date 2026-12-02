@@ -16,7 +16,7 @@ export const HELP = {
       points: [
         'OpenCode itself, in a terminal, for the place on screen: the project, the space picked in the bar and this kehikko.',
         'The footer says what the conversation is doing (Working, Needs you or Finished), how full its context is, and holds Compact and Clear.',
-        'In a container too small for a terminal, a tile: a ring for what the session is doing, and its title. Press it to see the session large; Answer replies to a waiting question with its choices.',
+        'In a container too small for a terminal, a tile: a ring for what the session is doing, and its title. Press it to see the session large; Answer replies to a waiting question in your words.',
         'A new conversation it starts for a place becomes that place’s own by itself once you say something in it, at any size, the tile included. A bar says so while nothing is connected yet.',
       ],
     },
@@ -26,7 +26,7 @@ export const HELP = {
         'Type in the session as you would anywhere. Pick another space or another kehikko, and the session kept for that place opens.',
         'The Conversation chooser in the View menu lists this kehikko’s own conversation and the others here, with what each is doing; choose one to resume it, or New conversation, or Disconnect this conversation.',
         'Type /kehikot-here only in a conversation started elsewhere (a terminal, a background job) to connect it to the kehikko on screen. Copy /kehikot-here, in the footer, copies it for you.',
-        'A question a session asks you, or a turn that ended, waits in Kehikot’s Inbox. Answer it there and the answer is typed into the session as yours.',
+        'When a session asks you something, or a turn ended, Kehikot’s Inbox tells you. Go to it there brings you to the conversation, at the question where it can; answer it in the session.',
         'The module’s settings in Kehikot hold its choices, such as resuming conversations that a restart cut off.',
       ],
     },
@@ -34,7 +34,7 @@ export const HELP = {
       title: 'What agents can do',
       points: [
         'sessions lists which sessions belong to which place, and whether each is working, waiting for you or finished.',
-        'tell_finished says how a turn ended: done, research, or a decision for you with its choices, which then waits in the Inbox.',
+        'tell_finished says how a turn ended: done, research, or a decision for you, asked in its reply; the Inbox tells you, and you answer in the session.',
         'send_message and read_messages let the sessions in a project write to each other. A message is typed into the receiving session, quoted as its sender’s.',
       ],
     },

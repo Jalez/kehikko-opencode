@@ -548,14 +548,15 @@ function tellFinished(args: Record<string, unknown>, urlToken: string | null): s
   /* The door's token, else the conversation's key given as `placeToken` (protocol 2.99.0): an adopted conversation's door carries none. */
   const token = callToken(urlToken, args)
   const runs = theRuns()
-  const said = token ? (runs.tellFinished(token, read.told.kind, read.told.label, read.told.choices ?? []) ?? runs.tellAdopted(token, read.told.kind, read.told.label, read.told.choices ?? [])) : null
+  /* Protocol 2.120.0: choices are no longer offered; ones from a tool list cached before are ignored, and said so below. */
+  const said = token ? (runs.tellFinished(token, read.told.kind, read.told.label) ?? runs.tellAdopted(token, read.told.kind, read.told.label)) : null
   if (said === null) {
     throw new Error(
       'This conversation is not one Kehikot’s OpenCode module is running with its doors (it was not started from the OpenCode container, '
       + 'or it has ended), so there is no item of its own to tag. Nothing was told.',
     )
   }
-  return said
+  return read.told.choicesIgnored ? `${said} Choices are no longer shown; the person answers in their own words.` : said
 }
 
 /** A place an agent named, or the sentence saying why it is not one. */

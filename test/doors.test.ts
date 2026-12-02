@@ -221,9 +221,11 @@ describe('the MCP door', () => {
     expect(nobody.body.result?.content?.[0]?.text).toContain('Nothing was told')
     expect((await call({ event: 'research-complete', label: '  ' })).body.result?.content?.[0]?.text).toContain('label')
     expect((await call({ event: 'build-green', label: 'x' })).body.result?.content?.[0]?.text).toContain('research-complete')
-    /* Protocol 2.55.0: a decision needs its question, and choices belong to a decision only. */
+    /* Protocol 2.55.0: a decision needs its question. */
     expect((await call({ event: 'needs-decision' })).body.result?.content?.[0]?.text).toContain('question')
-    expect((await call({ event: 'done', choices: ['A'] })).body.result?.content?.[0]?.text).toContain('choices')
+    /* Protocol 2.120.0: choices from a cached tool list are never an error; the call goes on to who is asking. */
+    expect((await call({ event: 'done', choices: ['A'] })).body.result?.content?.[0]?.text).toContain('Nothing was told')
+    expect((await call({ event: 'needs-decision', label: 'Merge it?', choices: ['Yes', 'No'] })).body.result?.content?.[0]?.text).toContain('Nothing was told')
     expect((await call({ event: 'needs-decision', label: 'Merge it?', choices: ['Yes', 'No'] })).body.result?.content?.[0]?.text).toContain('Nothing was told')
   })
 

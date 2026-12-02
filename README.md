@@ -67,9 +67,15 @@ framing it: a session belongs to a project, and only a host says which.
   `tell_finished`, or a subagent finishes that is OpenCode's `explore` agent or whose task reads as
   research (the task tool's child session, `session.created` with a `parentID`).
 - **How a turn ended** (protocol 2.55.0, `turnEnd`), applied when the plugin says `Stop`: an agent
-  that called `tell_finished({ event: "needs-decision", label, choices })` is an `attention` item,
-  "Needs your decision", carrying the question for the Inbox (the answer is typed into the session
-  as the person's; the next prompt withdraws it); `done` or `research-complete` is `done`; a turn
+  that asked in its reply and called `tell_finished({ event: "needs-decision", label })` is an
+  `attention` item, "Needs your decision", carrying the question's words and the session (protocol
+  2.120.0: no choices; `choices` from a cached tool list is ignored and said so). The Inbox notifies;
+  the person answers in the session, and the next prompt withdraws it. **Go to it** (`opened.go`)
+  lands on the question once the conversation is on screen (`kehikot-agent-kit/page/land-on`: the
+  foot of the screen for a question drawn now, else the decision's last line searched for in the
+  scrollback, else "Opened the conversation; the question is further up." — unverified whether an
+  older question OpenCode drew full-screen is reachable), answers the host once, and keeps a held
+  key out of the session (`keyGate`); nothing is typed. `done` or `research-complete` is `done`; a turn
   that declared nothing is `attention`, "Stopped without finishing" (the plain finished item when
   the person watched it stop, or interrupted it with Esc). Not ported from the Claude module:
   OpenCode reports nothing set up to wake a session at a turn's end (no background-task or
