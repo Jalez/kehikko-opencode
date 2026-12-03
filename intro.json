@@ -235,10 +235,10 @@
       }
     },
     {
-      "title": "Answer from the Inbox",
-      "body": "When a session stops to ask you something, the Inbox shows the question and its choices. Your answer is typed into the session for you.",
+      "title": "Told in the Inbox, answered here",
+      "body": "When a session stops to ask you something, the Inbox tells you. Go to it brings you to the session, at the question where it can, and you answer it there.",
       "art": {
-        "label": "a question waiting in the Inbox with two choices, one pressed, and the answer arriving in the session",
+        "label": "a question in the Inbox with Go to it, and the session it opens with the question in view",
         "shapes": [
           {
             "kind": "pane",

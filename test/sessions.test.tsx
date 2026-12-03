@@ -10,7 +10,8 @@ import type { ActivityRow, Notice, SessionsChanged, Stated } from '../live.ts'
 import { NOTICES } from '../manifest.ts'
 import type { Api } from '../src/api.ts'
 import type { Hosted } from '../src/app.tsx'
-import { itemSession, showStep } from '../src/view/conversations.ts'
+import { LAND_WITHIN_MS, NOT_OPENED, asksLive, itemSession, landingStep, showStep } from '../src/view/conversations.ts'
+import { FURTHER_UP } from 'kehikot-agent-kit/page/land-on'
 import { standing } from '../src/view/places.ts'
 import type { Said, Standing, Target } from '../src/view/terminal-view.tsx'
 
@@ -63,6 +64,8 @@ mock.module('../src/view/terminal-view.tsx', () => ({
     }, [])
     return <div data-terminal={naming(target)} data-shown={shown ? 'yes' : 'no'} data-watched={(watched ?? shown) ? 'yes' : 'no'} data-background={background ? 'yes' : 'no'} data-path={target.what === 'session' ? target.projectPath : ''} />
   },
+  /* Go to it's key gate (protocol 2.120.0): its own behaviour is the agent kit's `releaseGate`, tested there. */
+  keyGate: { arm: () => {}, pass: () => true },
 }))
 
 const { Sessions: Real } = await import('../src/app.tsx')
@@ -1360,6 +1363,32 @@ describe('an Inbox item the person opened (kehikot.opened, protocol 2.35.0)', ()
     expect(itemSession(`${id}:refused`)).toBe(id)
     expect(itemSession('')).toBeNull()
     expect(itemSession('odd:thing')).toBeNull()
+  })
+
+  test('Go to it, per kind of item: what is drawn now is the foot of the screen, what was asked in a reply is searched for (protocol 2.120.0)', () => {
+    const id = '0f3a2b1c-0000-4000-8000-000000000000'
+    /* The session's own item (a permission dialog, a turn's end) is drawn at the foot now. */
+    const table: [string, string | null, boolean][] = [
+      [id, id, true],
+      [`${id}:decision`, id, false],
+      [`${id}:refused`, id, false],
+      [`cut-off:${id}`, id, false],
+      [`resumed:${id}`, id, false],
+      [`${id}:agent:a1b2`, id, false],
+    ]
+    for (const [item, session, live] of table) {
+      expect([item, itemSession(item), asksLive(item)]).toEqual([item, session, live])
+    }
+  })
+
+  test('Go to it says where it landed once the conversation is on screen, and none when it never comes', () => {
+    expect(landingStep(null, 0)).toBeNull()
+    expect(landingStep(null, LAND_WITHIN_MS - 1)).toBeNull()
+    expect(landingStep(null, LAND_WITHIN_MS)).toEqual({ landed: 'none', why: NOT_OPENED })
+    expect(landingStep({ landed: 'question' }, 10)).toEqual({ landed: 'question' })
+    expect(landingStep({ landed: 'conversation', why: FURTHER_UP }, 10)).toEqual({ landed: 'conversation', why: FURTHER_UP })
+    /* What the view did wins over the clock: a late landing is still said as it landed. */
+    expect(landingStep({ landed: 'question' }, LAND_WITHIN_MS * 2)).toEqual({ landed: 'question' })
   })
 
   test('its conversation is put on screen at the place the host came to, though another was showing', async () => {

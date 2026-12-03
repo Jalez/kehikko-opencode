@@ -42,6 +42,7 @@ describe('the page', () => {
     expect(kit.map((id) => id.split('/node_modules/kehikot-agent-kit/')[1]).sort()).toEqual([
       'dist/page/frames.js',
       'dist/page/keep-last.js',
+      'dist/page/land-on.js',
       'dist/page/let-go.js',
       'dist/page/settle-size.js',
     ])

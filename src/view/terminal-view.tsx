@@ -10,12 +10,20 @@ import '@xterm/xterm/css/xterm.css'
 
 import { NOT_COVERED, probeServer, ticket, type Covered } from 'kehikot-module-protocol/client'
 import { useKeepLast } from 'kehikot-agent-kit/page/keep-last'
+import { landOn, releaseGate, type Landed } from 'kehikot-agent-kit/page/land-on'
 
 import { typedByPerson } from '../../input.ts'
 import type { Command, Elsewhere } from '../../live.ts'
 import type { Context } from '../../meter.ts'
 import type { Kehikko } from '../../place.ts'
 import type { State } from '../../program.ts'
+
+/**
+ * The page's one gate for keys after Go to it (protocol 2.120.0, `releaseGate`): armed the moment the
+ * Inbox's item is opened — before any view takes the keyboard — so a held Enter that pressed Go repeats
+ * into no session, whichever view comes on screen. Let go of a key and it opens again.
+ */
+export const keyGate = releaseGate()
 
 /** How long after an answer is pasted its Enter is sent: as long as the server waits after Compact. */
 export const ENTER_AFTER_MS = 250
@@ -138,11 +146,18 @@ export function TerminalView({
   onSaid,
   commands,
   typer,
+  lander,
   finder,
   onFound,
   background = false,
   onDrawn,
 }: {
+  /**
+   * Where the view puts what lands on a question after Go to it in Kehikot's Inbox (protocol 2.120.0,
+   * `kehikot-agent-kit/page/land-on`): the screen left on the question, or said why not, and a held key
+   * kept out of the session. Given only to the view on screen. Null when nothing is attached yet. Never types.
+   */
+  lander?: MutableRefObject<((question: string | null, live: boolean) => Landed | null) | null>
   /**
    * Said once, when the first of the program's bytes are drawn in the emulator or the socket ends
    * (protocol 2.70.0): the page's `ready()`, so the host's cover comes off over a drawn screen.
@@ -222,6 +237,9 @@ export function TerminalView({
   behind.current = background
   /* The search of this view's emulator, once it has one (`xtermFind`), and who hears a count that changed by itself. */
   const searching = useRef<XtermFind | null>(null)
+  /* The same search, for landing on a question (protocol 2.120.0). */
+  const scrollback = useRef<SearchAddon | null>(null)
+  const gate = useRef(keyGate)
   const themeNow = useRef(theme)
   themeNow.current = theme
   const found = useRef(onFound)
@@ -250,6 +268,9 @@ export function TerminalView({
     terminal.loadAddon(search)
     const finding = xtermFind(search, terminal, { onCount: (count) => found.current?.(count), theme: () => themeNow.current })
     searching.current = finding
+    scrollback.current = search
+    /* After Go to it, a held key's repeats are not typed into the session (`releaseGate`). */
+    terminal.attachCustomKeyEventHandler?.((event) => gate.current.pass(event))
     terminal.open(node)
     term.current = terminal
 
@@ -493,6 +514,21 @@ export function TerminalView({
       if (typer.current === type) typer.current = null
     }
   }, [typer])
+
+  /* Go to it (protocol 2.120.0): the screen left on the question, or the conversation and why; nothing typed. */
+  useEffect(() => {
+    if (!lander) return
+    const land = (question: string | null, live: boolean): Landed | null => {
+      const emulator = term.current
+      if (!emulator || !line.current || line.current.readyState !== WebSocket.OPEN) return null
+      gate.current.arm()
+      return landOn(emulator, scrollback.current, question, { live })
+    }
+    lander.current = land
+    return () => {
+      if (lander.current === land) lander.current = null
+    }
+  }, [lander])
 
   /* On screen, or behind another view: said to the server as it changes. */
   useEffect(() => {

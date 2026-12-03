@@ -11,40 +11,36 @@ import { LIMITS, RESEARCH_COMPLETE_EVENT, oneLine, type TurnKind } from 'kehikot
 export type Standing = 'now' | 'kept' | 'nowhere'
 
 /**
- * How an answer from the Inbox gets back to a conversation (`answerWay` in live.ts):
+ * Where a conversation is, for what the person does with its question (`answerWay` in live.ts). Since
+ * protocol 2.120.0 the Inbox notifies and the person answers in the conversation itself; nothing is
+ * typed in for them. Which of these it is only changes where "here" is:
  *
- *  - `typed`: typed into it.
- *  - `copy`: typed into the copy of it that a person opened here beside another process.
- *  - `waits`: the person turned typing messages into sessions off; it waits with its messages.
- *  - `elsewhere`: it runs in a process this module does not run; typed only once it runs here.
- *  - `elsewhere-waits`: that, with typing off.
- *  - `unreachable`: it belongs to no place, so no message reaches it.
+ *  - `typed`, `copy`, `waits`: it is open in Kehikot's terminal (or a copy of it is).
+ *  - `elsewhere`, `elsewhere-waits`: it runs in a process this module does not run.
+ *  - `unreachable`: it belongs to no place, so the Inbox cannot point at it.
  */
 export type AnswerWay = 'typed' | 'copy' | 'waits' | 'elsewhere' | 'elsewhere-waits' | 'unreachable'
 
-const OFF = 'the person turned off typing messages into sessions (“Messages wake an idle session”)'
+const HERE = 'The person is notified and answers here, in this conversation. Make sure your reply asks it, ending with the question on its own line, then stop and wait.'
+const OUTSIDE = 'This conversation runs outside Kehikot’s terminal: the person is notified and answers where it runs. Make sure your reply asks it, then stop and wait.'
 
 const ANSWERS: Record<AnswerWay, string> = {
-  typed: 'Their answer is typed in here when it can be. Stop now and wait for it.',
-  copy: 'Their answer is typed into the copy of this conversation that is open in Kehikot’s terminal. Stop now and wait for it.',
-  waits: `Their answer is not typed in, because ${OFF}: it waits in this conversation’s messages (read_messages) until they prompt you here. Stop now and wait.`,
-  elsewhere:
-    'This conversation runs outside Kehikot’s terminal, so their answer cannot be typed in where it runs now: it waits in its messages (read_messages, with your placeToken), '
-    + 'and is typed in when the conversation is opened in Kehikot, by the person or, once it is no longer open here, by Kehikot. They may also answer here themselves. Stop now and wait.',
-  'elsewhere-waits':
-    `This conversation runs outside Kehikot’s terminal and ${OFF}, so their answer is not typed in: it waits in its messages (read_messages, with your placeToken), `
-    + 'or they answer here themselves. Stop now and wait.',
-  unreachable: 'An answer given in the Inbox cannot reach this conversation, because it belongs to no place in Kehikot: the person answers by writing here. Put the question in your reply too, then stop and wait.',
+  typed: HERE,
+  copy: HERE,
+  waits: HERE,
+  elsewhere: OUTSIDE,
+  'elsewhere-waits': OUTSIDE,
+  unreachable: 'It belongs to no place in Kehikot, so the Inbox cannot take the person to it: ask the question in your reply, then stop and wait.',
 }
 
-/** A decision the person is shown: `turn-end`, when this turn ends; otherwise as it stands already. */
+/** A decision the person is notified of: `turn-end`, when this turn ends; otherwise as it stands already. */
 export function decisionReply(question: string, told: Standing | 'turn-end', way: AnswerWay): string {
-  if (told === 'nowhere') return 'The question could not be put in the Inbox, so the person is not told. Ask it here, in your reply, then stop and wait.'
+  if (told === 'nowhere') return 'The question could not be put in the Inbox, so the person is not notified. Ask it here, in your reply, then stop and wait.'
   const asked = `“${oneLine(question, LIMITS.ACTIVITY_LABEL)}”`
   const where = {
-    'turn-end': `Noted. When this turn ends the person is shown ${asked} in the Inbox as a decision they need to make.`,
-    now: `Noted. ${asked} is in the person’s Inbox now as a decision they need to make.`,
-    kept: `Noted. ${asked} is kept as a decision the person needs to make. No page of this project is open in Kehikot now, so it is in their Inbox once one is.`,
+    'turn-end': `Noted. When this turn ends the person is notified that ${asked} needs their decision.`,
+    now: `Noted. The person is notified now that ${asked} needs their decision.`,
+    kept: `Noted. ${asked} is kept as a decision the person needs to make. No page of this project is open in Kehikot now, so they are notified once one is.`,
   }[told]
   return `${where} ${ANSWERS[way]}`
 }
