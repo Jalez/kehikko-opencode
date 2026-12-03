@@ -301,6 +301,10 @@ describe('a task with nothing asked', () => {
     await m.start('- fix the list')
     await until(() => m.reports.length > 0)
     expect(m.reports[0]!.outcome).toBe('started')
+    /* Started is said once OpenCode has the session, which it records before the prompt: the plugin's
+       chat.message (which reports to this module) runs in between. Wait for the prompt, then for any second one. */
+    await until(() => m.given().length > 0)
+    await quietly(800)
     expect(m.given()).toEqual(['Task: - fix the list'])
   }, 20_000)
 
