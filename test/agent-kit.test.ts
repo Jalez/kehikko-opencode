@@ -15,7 +15,10 @@ const kit = json('node_modules/kehikot-agent-kit/package.json')
 
 describe('the agent kit', () => {
   test('is pinned to an exact tag, and that is what is installed', () => {
-    expect(pkg.dependencies['kehikot-agent-kit']).toBe(`git+https://github.com/Jalez/kehikko-agent-kit.git#v${kit.version}`)
+    /* Or, until the kit's tag of that version is out, to the exact commit it is made from: repinned to the tag before a release. */
+    const pinned = String(pkg.dependencies['kehikot-agent-kit'])
+    const exactCommit = /^git\+https:\/\/github\.com\/Jalez\/kehikko-agent-kit\.git#[0-9a-f]{40}$/.test(pinned)
+    if (!exactCommit) expect(pinned).toBe(`git+https://github.com/Jalez/kehikko-agent-kit.git#v${kit.version}`)
   })
 
   test('runs on the protocol this module pins', () => {

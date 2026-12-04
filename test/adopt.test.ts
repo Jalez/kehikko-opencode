@@ -4,7 +4,7 @@ import { mkdtempSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { BRING_PATH, FIND_PATH, START_PATH, bring, find, hostDoor, mentionIn, type AdoptNeeds } from '../adopt.ts'
+import { BRING_PATH, FIND_PATH, START_PATH, STOP_PATH, bring, find, hostDoor, mentionIn, type AdoptNeeds } from '../adopt.ts'
 import { MANIFEST } from '../manifest.ts'
 import { Runs, headless, type Pty } from '../live.ts'
 import { placeKey } from '../place.ts'
@@ -47,6 +47,7 @@ function needs(listing: Recorded[], options: { held?: string[]; running?: string
     rehome: (session, place) => (rehomed.push({ session, place }), held.has(session)),
     told: (projectPath) => told.push(projectPath),
     start: async (projectPath, place, brief, title) => (started.push({ projectPath, place, brief, title }), { ok: true, session: D }),
+    stop: () => ({ outcome: 'gone', why: '' }),
     report: { env: { KEHIKOT_HOST: 'http://127.0.0.1:9' }, log: () => {} },
   }
   return { given, rehomed, told, started }
@@ -244,7 +245,7 @@ describe('the manifest', () => {
     expect(MANIFEST.kind).toBe(MANIFEST_KIND)
     const services = servicesSchema.parse(MANIFEST.services)
     expect(services['conversations.finder']).toEqual({ name: 'OpenCode', program: 'OpenCode', find: FIND_PATH, bring: BRING_PATH })
-    expect(services['agent.tasks']).toEqual({ name: 'OpenCode', program: 'OpenCode', start: START_PATH, view: '/app?session={session}' })
+    expect(services['agent.tasks']).toEqual({ name: 'OpenCode', program: 'OpenCode', start: START_PATH, view: '/app?session={session}', stop: STOP_PATH })
   })
 })
 

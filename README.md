@@ -169,6 +169,27 @@ write it, and opencode.ai/docs (CLI, server, config, plugins, skills, MCP server
 | Skills kept "everywhere" for conversations outside Kehikot | **not done** | given to this module's sessions only; OpenCode also reads `~/.claude/skills`, where the host keeps Claude Code's |
 | Using `opencode serve` + `attach` so sessions outlive the module | **not done** | possible (the server API would also give state without a plugin), but the TUI owns its server today; kept to one process per session like Codex |
 
+## A step's record
+
+A conversation Kehikot started for a step (`agent.tasks`'s `start` with `step`) adds each of its turns to
+that step's record (protocol 2.124.0, `record.add`, `stepRecord.ts` over `kehikot-agent-kit/record/turns`):
+
+- **What the person said** is not added: OpenCode keeps no record of the conversation that this module
+  reads the person's words from (see cutoff.ts). The record still has the agent's line for every turn,
+  and what the person typed stays in the conversation itself.
+- **What the agent did**, as a `did` row: what it declared with `tell_finished`, or how its turn ended
+  (asked a decision, stopped without finishing). Never its reply or a tool's output.
+- One line each, at most the protocol's line; an address, a folder outside the project and anything that
+  looks like a secret are left out. Turns ending close together are added as one row each kind.
+- The step is what the HOST's place answer says for the conversation's token, and the row goes with that
+  token, so the host adds it only to that step. The module's own record keeps the step too (`step` on the
+  session), said beside the place at `/api/kehikot/place` as the protocol's hint.
+- A host that does not answer `record.add` (before 2.124.0) is not told anything, and nothing fails.
+
+`agent.tasks`'s `stop` (`/api/tasks/stop`, protocol 2.122.0, asked for a module since 2.125.0) stops a task
+started here as a person's End does: its process ends and the conversation is kept. A conversation no task
+here started is `gone`.
+
 ## Where its data lives
 
 `<project>/.kehikot/opencode/places.json` (which session belongs to which place; ignored by git by

@@ -87,6 +87,10 @@ export const PREFERRED_PORT = 8130
  *   kehikko, the open epic and its picked parts.
  * - **`uses: ['activity:report']`** (1.5.0): the whole list of its sessions' states, for the Inbox;
  *   **`uses: ['events:emit']`, `emits: [NOTICES]`** for a host that does not answer the list.
+ * - **`uses: ['steps:record']`** (protocol 2.124.0): a conversation started for a step adds each turn to
+ *   the step's record with `record.add` (stepRecord.ts): what the agent did, and what the person said where
+ *   the module can read it, one summary line each. A host before 2.124.0 does not answer it; nothing is
+ *   said and nothing fails.
  * - **`uses: ['view:expand']`** (protocol 2.58.0): in a container too small for a terminal the page
  *   is a tile, and pressing it asks the host to show the container large over the canvas. A host
  *   that does not answer the method is not asked: the tile shows the conversation in place.
@@ -166,7 +170,7 @@ export const MANIFEST: Manifest = manifestSchema.parse({
   reveal: 'over',
   declares: {
     protocol: `>=${PROTOCOL} <${PROTOCOL + 1}`,
-    uses: ['events:emit', 'activity:report', 'agents:message', 'view:expand', 'state:keep', 'services:read'],
+    uses: ['events:emit', 'activity:report', 'agents:message', 'view:expand', 'state:keep', 'services:read', 'steps:record'],
     agentSessions: { loadsSkills: true, installsSkills: true },
     storage: true,
     prompt: false,
@@ -178,7 +182,8 @@ export const MANIFEST: Manifest = manifestSchema.parse({
      conversation for one of Kehikot's tasks, shown on its own at `view`. */
   services: {
     'conversations.finder': { name: 'OpenCode', program: 'OpenCode', find: '/api/conversations/find', bring: '/api/conversations/bring' },
-    'agent.tasks': { name: 'OpenCode', program: 'OpenCode', start: '/api/tasks/start', view: '/app?session={session}' },
+    /* `stop` (protocol 2.122.0, asked for a module since 2.125.0): a task's conversation is stopped as on a person's End. */
+    'agent.tasks': { name: 'OpenCode', program: 'OpenCode', start: '/api/tasks/start', view: '/app?session={session}', stop: '/api/tasks/stop' },
     /* Messaging is the host's (protocol 2.96.0); this module delivers to its conversations and places an outside one (`/kehikot-here`). */
     'agent.delivery': { name: 'OpenCode', program: 'OpenCode', deliver: DELIVER_PATH, adopt: ADOPT },
   },

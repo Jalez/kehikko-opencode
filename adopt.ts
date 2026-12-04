@@ -2,9 +2,13 @@ import {
   CONVERSATION_MATCHES,
   LIMITS,
   agentTaskStartParams,
+  agentTaskStopParams,
   conversationsBringParams,
   conversationsFindParams,
   type AgentTaskStartResult,
+  type AgentTaskStopParams,
+  type AgentTaskStopResult,
+  type TaskStep,
   type ConversationCandidate,
   type ConversationMatch,
   type ConversationPlace,
@@ -59,6 +63,7 @@ import { assign, disconnect, homeOf, projectRoot, readPlaces, recordedIds, token
 export const FIND_PATH = '/api/conversations/find'
 export const BRING_PATH = '/api/conversations/bring'
 export const START_PATH = '/api/tasks/start'
+export const STOP_PATH = '/api/tasks/stop'
 export const VIEW = '/app?session={session}'
 
 /** The most candidates one answer carries (`conversationsFindResult`). */
@@ -79,7 +84,9 @@ export interface AdoptNeeds {
   /** The record changed under a project: the page and the lists are told (`Runs.told`). */
   told(projectPath: string, assigned?: { key: string; session: string }): void
   /** Start a new conversation fed a brief (`Runs.startTask`), its run under `id` when given (what `start` answered). */
-  start(projectPath: string, place: NamedPlace, brief: string, title: string, id?: string): Promise<{ ok: true; session: string } | { ok: false; why: string }>
+  start(projectPath: string, place: NamedPlace, brief: string, title: string, id?: string, step?: TaskStep): Promise<{ ok: true; session: string } | { ok: false; why: string }>
+  /** Stop a task started here (`Runs.stopTask`): by the id `start` answered, or the conversation's. */
+  stop(session: string): AgentTaskStopResult
   /** Where `tasks.report` goes, for a test (the host this module was started by, otherwise). */
   report?: { env?: Record<string, string | undefined>; fetch?: typeof fetch; log?: (line: string) => void }
 }
@@ -239,7 +246,7 @@ export async function bring(asked: { project: string; session: string; to: Conve
  * boots and is waited for until it has taken the brief (`TASK_WAIT`), far longer than the host waits: the person was told OpenCode did not answer while the conversation started anyway.
  * What it came to goes to the host as `tasks.report`, which says a failure in the person's Inbox.
  */
-export async function start(asked: { project: string; brief: string; place: ConversationPlace | null; title: string }, needs: AdoptNeeds): Promise<AgentTaskStartResult> {
+export async function start(asked: { project: string; brief: string; place: ConversationPlace | null; title: string; step?: TaskStep }, needs: AdoptNeeds): Promise<AgentTaskStartResult> {
   const root = projectRoot(asked.project)
   if (!root.ok) return { outcome: 'declined', session: null, why: root.error.slice(0, REASON_CHARS), pending: false }
   if (!needs.program.find().file) return { outcome: 'declined', session: null, why: `${needs.program.name} is not installed on this computer.`, pending: false }
@@ -247,11 +254,21 @@ export async function start(asked: { project: string; brief: string; place: Conv
   return acceptTask(
     id,
     async () => {
-      const started = await needs.start(root.value, namedPlace(asked.place), asked.brief, asked.title, id)
+      const started = await needs.start(root.value, namedPlace(asked.place), asked.brief, asked.title, id, asked.step)
       return started.ok ? { ok: true, conversation: started.session } : { ok: false, why: started.why.slice(0, LIMITS.REASON) }
     },
     { module: ID, ...needs.report, log: needs.report?.log ?? ((line) => console.log(`opencode: ${line}`)) },
   )
+}
+
+/**
+ * `stop` (protocol 2.122.0; a module may have the host ask it since 2.125.0): stop a task started here. Its
+ * process ends as on a person's End, and the conversation is kept. A conversation no task here started is
+ * `gone`.
+ */
+export function stop(asked: AgentTaskStopParams, needs: Pick<AdoptNeeds, 'stop'>): AgentTaskStopResult {
+  const said = needs.stop(asked.session)
+  return { outcome: said.outcome, why: said.why.slice(0, LIMITS.REASON) }
 }
 
 /* ------------------------------------------------------------------------ *
@@ -261,14 +278,14 @@ export async function start(asked: { project: string; brief: string; place: Conv
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } })
 
 /**
- * The three routes as a door of this module's own, asked before the protocol's doors (`Before`):
+ * The four routes as a door of this module's own, asked before the protocol's doors (`Before`):
  * the protocol's `answer` is not handed a request's headers, and `vouchHost` reads two of them.
  * Mounted on both servers (`beforeDoors` in vite.config.ts, `run({ before })` in serve.ts).
  */
 export function hostDoor(needs: () => AdoptNeeds, vouch: VouchHostOptions = {}): Before {
   return async (request, { url }) => {
     const path = url.pathname
-    if (path !== FIND_PATH && path !== BRING_PATH && path !== START_PATH) return undefined
+    if (path !== FIND_PATH && path !== BRING_PATH && path !== START_PATH && path !== STOP_PATH) return undefined
     if (request.method !== 'POST') return json({ ok: false, error: 'this door takes POST' }, 405)
     const vouched = await vouchHost(request.headers, vouch)
     if (!vouched.ok) return json({ ok: false, error: vouched.why }, 403)
@@ -289,6 +306,11 @@ export function hostDoor(needs: () => AdoptNeeds, vouch: VouchHostOptions = {}):
       const parsed = conversationsBringParams.safeParse(body)
       if (!parsed.success) return json({ ok: false, error: 'that is not what bring takes' }, 400)
       return json(await bring(parsed.data, needs()))
+    }
+    if (path === STOP_PATH) {
+      const parsed = agentTaskStopParams.safeParse(body)
+      if (!parsed.success) return json({ ok: false, error: 'that is not what stop takes' }, 400)
+      return json(stop(parsed.data, needs()))
     }
     const parsed = agentTaskStartParams.safeParse(body)
     if (!parsed.success) return json({ ok: false, error: 'that is not what start takes' }, 400)
