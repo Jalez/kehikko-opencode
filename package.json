@@ -25,7 +25,7 @@
     "@xterm/xterm": "^6.0.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "kehikot-agent-kit": "git+https://github.com/Jalez/kehikko-agent-kit.git#49358c9391cfb2a480e1981b4decbf4727bd7a60",
+    "kehikot-agent-kit": "git+https://github.com/Jalez/kehikko-agent-kit.git#v0.2.1",
     "kehikot-module-protocol": "git+https://github.com/Jalez/kehikko-protocol.git#v2.125.0",
     "lucide-react": "^1.33.0",
     "node-pty": "^1.1.0",
