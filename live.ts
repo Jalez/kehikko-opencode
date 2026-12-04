@@ -2264,10 +2264,18 @@ export class Runs {
   }
 
   /** Where a conversation this process runs is: what the page shows a task's conversation with (`/api/tasks/view`). */
-  taskView(id: string): { projectPath: string; projectId: string | null; place: NamedPlace } | null {
+  taskView(id: string, projectPath: string | null = null): { projectPath: string; projectId: string | null; place: NamedPlace } | null {
     const run = this.find(id)
-    if (!run || run.ended) return null
-    return { projectPath: run.projectPath, projectId: run.projectId ?? null, place: run.at ?? run.place ?? (run.key ? readPlaceKey(run.key) : null) ?? { epic: null, parts: [], kehikko: null } }
+    if (run && !run.ended) return { projectPath: run.projectPath, projectId: run.projectId ?? null, place: run.at ?? run.place ?? (run.key ? readPlaceKey(run.key) : null) ?? { epic: null, parts: [], kehikko: null } }
+    /* Protocol 2.121.0: ANY conversation this module keeps, by its own id — one the record of the project the host's
+       greeting names keeps is opened at its place (at no place when it has none), as the place itself would. */
+    if (!projectPath) return null
+    const root = projectRoot(projectPath)
+    const read = root.ok ? readPlaces(root.value) : null
+    if (!root.ok || !read?.ok || !recordedIds(read.value).includes(id)) return null
+    const home = homeOf(read.value, id)
+    const entry = home && Object.hasOwn(read.value.places, home) ? read.value.places[home]! : null
+    return { projectPath: root.value, projectId: projectIdAt(root.value), place: entry ? placeOf(entry) : { epic: null, parts: [], kehikko: null } }
   }
 
   /** Whether the person allowed the session behind a token to act on messages (protocol 2.43.0): its project's setting. */

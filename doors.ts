@@ -835,7 +835,7 @@ export async function answer(
   if (path === '/api/tasks/view' && method === 'GET') {
     const id = (query.get('session') ?? '').slice(0, 64)
     if (!PROGRAM.isId(id)) return bad('that is not a session id')
-    return ok({ ok: true, view: theRuns().taskView(id) })
+    return ok({ ok: true, view: theRuns().taskView(id, query.get('projectPath') || null) })
   }
 
   if (path === '/api/place' && method === 'GET') {
