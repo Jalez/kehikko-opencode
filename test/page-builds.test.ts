@@ -44,6 +44,7 @@ describe('the page', () => {
       'dist/page/keep-last.js',
       'dist/page/land-on.js',
       'dist/page/let-go.js',
+      'dist/page/session-view.js',
       'dist/page/settle-size.js',
     ])
     expect(modules.filter((id) => id.endsWith('/kehikot-module-protocol/dist/client/mailbox.js')).length).toBe(1)

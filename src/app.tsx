@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
 import { NOT_COVERED, type Covered, type FindCount } from 'kehikot-module-protocol/client'
-import { showIsNews, tileItemOf, type ActivityItem, type BoxSize, type FooterItemInput, type HeaderItemInput, type SharedShow } from 'kehikot-module-protocol'
+import { LAND_WITHIN_MS, showIsNews, tileItemOf, type ActivityItem, type BoxSize, type FooterItemInput, type HeaderItemInput, type SharedShow } from 'kehikot-module-protocol'
 
 import { held, probeServer, type PressAnswer } from 'kehikot-module-protocol/client'
 import { AgentTile, Cover, coverFor, useFocus, useHost, useServerStanding, useTileSize, type CoverState } from 'kehikot-module-protocol/client/react'
@@ -16,6 +16,7 @@ import { ToldPanel } from './view/told.tsx'
 import type { Told } from './api.ts'
 import { DISCONNECT, MAKE_OWN, NOT_CONNECTED, NOT_OPENED, RESUME, TOLD, VIEW, asksLive, connected, disconnectedLine, itemSession, landingStep, resumeToggle, showStep, viewHeader, NEW } from './view/conversations.ts'
 import type { Landed } from 'kehikot-agent-kit/page/land-on'
+import { onOpenedLand } from 'kehikot-agent-kit/page/session-view'
 import { ElsewhereQuestion } from './view/elsewhere.tsx'
 import { FOOT, SAID_MS, WORKING, footerItems, type FooterState } from './view/footer.ts'
 import { ContextLine } from './view/meter.tsx'
@@ -142,6 +143,10 @@ export function App() {
   const goTo = useMemo<GoTo>(() => ({ lander: { current: null }, view: { current: null }, doings: { current: [] } }), [])
   const { lander, view: viewNow, doings: doingsNow } = goTo
   const landingTimer = useRef<ReturnType<typeof setInterval> | null>(null)
+  /* One conversation on its own, for one of Kehikot's tasks or the host's Spaces Map (`agent.tasks`' view): no greeting needed. */
+  const task = useMemo(() => taskSession(window.location.search), [])
+  const stopTaskLanding = useRef<(() => void) | null>(null)
+  useEffect(() => () => stopTaskLanding.current?.(), [])
   const host = useHost(ID, {
     /* Answered at once and always no: a terminal holds a session, not a
        document with anchors, and silence would make every reference pointing
@@ -156,7 +161,19 @@ export function App() {
     /* The person opened one of this module's Inbox items and the host has come to its place (protocol
        2.35.0): that conversation is put on screen, as an ask to show it is — which is them looking at
        it, and its "needs you" goes. One of another place is left alone. */
-    onOpened: ({ item, go, land }) => {
+    onOpened: (opened) => {
+      const { item, go, land } = opened
+      /* The view of one conversation (protocol 2.121.0): the host sends it only its own conversation's items. The
+         question is at the foot for the session's own item; anything else is landed in the conversation, saying where
+         the question is. Once it is on screen (`onOpenedLand`), or said why not. Nothing is typed. */
+      if (task) {
+        stopTaskLanding.current?.()
+        stopTaskLanding.current = null
+        if (!go) return
+        const live = itemSession(item) === task && asksLive(item)
+        stopTaskLanding.current = onOpenedLand(opened, () => lander.current?.(null, live) ?? null, { gate: keyGate, notOpened: NOT_OPENED, within: LAND_WITHIN_MS })
+        return
+      }
       const session = itemSession(item)
       if (session) setShown({ subject: 'agent-session', id: session, at: `opened-${Date.now()}-${++openedSeq.current}` })
       /* Go to it (protocol 2.120.0): once that conversation is on screen, the question is landed on where
@@ -227,9 +244,7 @@ export function App() {
   )
   /* The modules on this kehikko, as one steady string: a change is what offers "Restart to load …". */
   const containers = host.containers.map((one) => one.module).sort().join(',')
-  /* One conversation on its own, for one of Kehikot's tasks (`agent.tasks`' view): no greeting needed. */
-  const task = useMemo(() => taskSession(window.location.search), [])
-  if (task) return <TaskView session={task} theme={host.theme} onDrawn={host.ready} />
+  if (task) return <TaskView session={task} theme={host.theme} onDrawn={host.ready} projectPath={projectPath ?? null} lander={lander} />
   return <Sessions theme={host.theme} at={at} cover={cover} hosted={hosted} canvasEpic={epic} containers={containers} show={shown} covered={host.covered} visible={host.visible} finder={finder} onFound={host.findResult} onDrawn={host.ready} goTo={goTo} />
 }
 
