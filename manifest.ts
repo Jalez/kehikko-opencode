@@ -183,7 +183,16 @@ export const MANIFEST: Manifest = manifestSchema.parse({
   services: {
     'conversations.finder': { name: 'OpenCode', program: 'OpenCode', find: '/api/conversations/find', bring: '/api/conversations/bring' },
     /* `stop` (protocol 2.122.0, asked for a module since 2.125.0): a task's conversation is stopped as on a person's End. */
-    'agent.tasks': { name: 'OpenCode', program: 'OpenCode', start: '/api/tasks/start', view: '/app?session={session}', stop: '/api/tasks/stop' },
+    /* `prepare` (protocol 2.126.0): a conversation that only reads, held to it by OpenCode's own plan agent and denied permissions (`READ_ONLY_PERMISSION` in skills.ts). */
+    'agent.tasks': {
+      name: 'OpenCode',
+      program: 'OpenCode',
+      start: '/api/tasks/start',
+      view: '/app?session={session}',
+      stop: '/api/tasks/stop',
+      takes: ['prepare'],
+      reads: 'OpenCode runs the plan agent with editing and every shell command denied in its own session configuration, for its subagents too, on every start and resume; its Kehikot doors list it only tools that read.',
+    },
     /* Messaging is the host's (protocol 2.96.0); this module delivers to its conversations and places an outside one (`/kehikot-here`). */
     'agent.delivery': { name: 'OpenCode', program: 'OpenCode', deliver: DELIVER_PATH, adopt: ADOPT },
   },

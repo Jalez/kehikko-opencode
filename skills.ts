@@ -223,6 +223,8 @@ export interface GatherOptions {
   everywhere?: readonly EverywhereSkill[] | null
   /** The project's settings: what of them is configuration (`permissionOf`). */
   settings?: Settings
+  /** Protocol 2.126.0: the conversation only reads, so its configuration denies every tool that changes something (`READ_ONLY_PERMISSION`). */
+  readOnly?: boolean
   /** Whether this copy of OpenCode takes the plugin's `kehikot_here` tool (program.ts, `tools`). */
   tools?: boolean
   /**
@@ -442,7 +444,7 @@ export async function sessionKit(doors: readonly SessionDoor[], options: GatherO
   }
   mkdirSync(join(dir, 'plugins'), { mode: 0o700 })
   writeFileSync(join(dir, 'plugins', 'kehikot.js'), readFileSync(PLUGIN_FILE), { mode: 0o600 })
-  writeFileSync(join(dir, 'opencode.json'), `${JSON.stringify(configOf(doors, skills, options.settings ?? DEFAULTS), null, 2)}\n`, { mode: 0o600 })
+  writeFileSync(join(dir, 'opencode.json'), `${JSON.stringify(configOf(doors, skills, options.settings ?? DEFAULTS, options.readOnly === true), null, 2)}\n`, { mode: 0o600 })
   writeFileSync(join(dir, '.gitignore'), 'node_modules\npackage.json\npackage-lock.json\nbun.lock\n.gitignore\n', { mode: 0o600 })
 
   mkdirSync(join(dir, 'kehikot'), { mode: 0o700 })
@@ -480,16 +482,28 @@ function lock(dir: string): void {
  * model, and what of the project's settings is configuration (`permissionOf`). Merged over the
  * person's own by OpenCode, for this process only.
  */
-export function configOf(doors: readonly SessionDoor[], skills: readonly Listed[], settings: Settings): Record<string, unknown> {
+export function configOf(doors: readonly SessionDoor[], skills: readonly Listed[], settings: Settings, readOnly = false): Record<string, unknown> {
   const denied = Object.fromEntries(skills.filter((one) => !one.implicit).map((one) => [one.name, 'deny']))
-  const permission = { ...permissionOf(settings), ...(Object.keys(denied).length ? { skill: denied } : {}) }
+  const permission = { ...permissionOf(settings), ...(Object.keys(denied).length ? { skill: denied } : {}), ...(readOnly ? READ_ONLY_PERMISSION : {}) }
   const mcp = mcpOf(doors)
   return {
     $schema: 'https://opencode.ai/config.json',
     ...(Object.keys(mcp).length ? { mcp } : {}),
     ...(Object.keys(permission).length ? { permission } : {}),
+    /* The same for every built-in agent, so that an agent's own permissions (the person's, merged before this folder) cannot widen it. */
+    ...(readOnly ? { agent: Object.fromEntries(READ_ONLY_AGENTS.map((name) => [name, { permission: READ_ONLY_PERMISSION }])) } : {}),
   }
 }
+
+/**
+ * Protocol 2.126.0: how a conversation that only reads is held, in its own folder's `opencode.json`, merged over the
+ * person's configuration (this folder is read last): OpenCode's `deny` for editing (edit, write, patch) and for every
+ * shell command, which the program refuses without asking anybody, also for the built-in agents and the subagents a
+ * task starts. It runs with the plan agent (`--agent plan`). Reading, grep, glob, list and web fetches stay as they are.
+ * Its MCP tools are held by Kehikot's doors (only tools that read are listed to it).
+ */
+export const READ_ONLY_PERMISSION = { edit: 'deny', bash: 'deny' } as const
+export const READ_ONLY_AGENTS = ['plan', 'build', 'general'] as const
 
 /** The skills a session's folder lists; empty when it lists none or cannot be read. */
 export function kitSkills(dir: string | null): Listed[] {
