@@ -85,6 +85,8 @@ export interface Able {
   backgrounds?: boolean
   /** Whether the plugin may give OpenCode a tool with a JSON-schema argument (`kehikot_here`): 1.14.49 and later. */
   tools?: boolean
+  /** Whether this copy can be held to reading: it reads a session's own configuration folder, where the permissions that hold it are written (`configures`; protocol 2.126.0). */
+  reads?: boolean
   /** The release, as `--version` said it; null when it could not be read. */
   version?: string | null
 }
@@ -154,6 +156,8 @@ export interface Program {
   isId(id: string): boolean
   fresh(id: string, name?: string): string[]
   resume(id: string, name?: string, line?: string): string[]
+  /** Protocol 2.126.0: the flags that hold a run to reading, added to every start and resume of a conversation that only reads (its permissions are in its folder: `READ_ONLY_PERMISSION` in skills.ts). */
+  readOnly?(): string[]
   settled(projectPath: string, id: string, since: number): Promise<string | null>
   sessions(projectPath: string, also?: readonly string[]): Promise<Recorded[]>
   install(env?: NodeJS.ProcessEnv): Install
@@ -401,7 +405,7 @@ async function supports(file: string): Promise<Able> {
   const [said, help] = await Promise.all([answered(file, ['--version'], env), answered(file, ['--help'], env)])
   const version = versionOf(said)
   let out: Able
-  if (!help && !version) out = { ok: true, missing: null, tells: false, lists: false, names: false, configures: false, plugins: false, backgrounds: false, tools: false, version: null }
+  if (!help && !version) out = { ok: true, missing: null, tells: false, lists: false, names: false, configures: false, plugins: false, backgrounds: false, tools: false, version: null, reads: false }
   else {
     const missing = help ? (NEEDS.find((one) => !one.test.test(help))?.said ?? null) : null
     const configures = version !== null && atLeast(version, CONFIG_DIR_FROM)
@@ -416,6 +420,7 @@ async function supports(file: string): Promise<Able> {
       backgrounds: false,
       tools: version !== null && atLeast(version, TOOLS_FROM),
       version: version ? version.join('.') : null,
+      reads: configures && /--agent\b/.test(help),
     }
   }
   able.set(stamp, out)
@@ -857,6 +862,8 @@ const resume = (id: string): string[] => {
 const newId = (): string => `ses_kehikot${randomBytes(12).toString('hex')}`
 
 export const PROGRAM: Program = {
+  /* Protocol 2.126.0: OpenCode's own plan agent; the edit and bash permissions are denied in the session's folder. */
+  readOnly: () => ['--agent', 'plan'],
   name: 'OpenCode',
   binary: BINARY,
   find,

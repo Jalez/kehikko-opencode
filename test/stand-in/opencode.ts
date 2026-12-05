@@ -56,6 +56,17 @@ if (process.env.STANDIN_BOOT_FAILS) {
   process.exit(1)
 }
 
+/* Protocol 2.126.0: each run that holds a conversation, its arguments and the permissions of the folder it was given, for a test to read how it was run. */
+if (process.env.STANDIN_RUNS) {
+  let config: unknown = null
+  try {
+    config = process.env.OPENCODE_CONFIG_DIR ? JSON.parse(readFileSync(join(process.env.OPENCODE_CONFIG_DIR, 'opencode.json'), 'utf8')) : null
+  } catch {
+    config = null
+  }
+  appendFileSync(process.env.STANDIN_RUNS, `${JSON.stringify({ argv, config })}\n`)
+}
+
 const flag = (name: string, short?: string): string | null => {
   const at = argv.findIndex((one) => one === name || (short !== undefined && one === short))
   return at >= 0 ? (argv[at + 1] ?? null) : null

@@ -245,7 +245,7 @@ describe('the manifest', () => {
     expect(MANIFEST.kind).toBe(MANIFEST_KIND)
     const services = servicesSchema.parse(MANIFEST.services)
     expect(services['conversations.finder']).toEqual({ name: 'OpenCode', program: 'OpenCode', find: FIND_PATH, bring: BRING_PATH })
-    expect(services['agent.tasks']).toEqual({ name: 'OpenCode', program: 'OpenCode', start: START_PATH, view: '/app?session={session}', stop: STOP_PATH })
+    expect(services['agent.tasks']).toEqual({ name: 'OpenCode', program: 'OpenCode', start: START_PATH, view: '/app?session={session}', stop: STOP_PATH, takes: ['prepare'], reads: expect.stringContaining('plan agent') })
   })
 })
 

@@ -8,6 +8,7 @@ import type { Duplex } from 'node:stream'
 
 import { WAITING, saidName } from './names.ts'
 import { PROJECT_ID, projectFile, readProjectFile } from 'kehikot-module-protocol'
+import { PREPARE_SAYS } from 'kehikot-module-protocol'
 import { RESUME_WINDOW_MS, cutOffByRestart, keepsCutOffMark, restartOf, resumeLine } from 'kehikot-module-protocol'
 import type { RunSockets } from 'kehikot-module-protocol/run'
 import { workFactsOf, askHost, messageDelivery, mintTicket, pasted, sameTicket, watchKnownProjects, type DeliverySession, type KnownProjects, type KnownProjectsOptions, startingHost } from 'kehikot-module-protocol/serve'
@@ -20,12 +21,15 @@ import { isKehikkoKey, kehikkoOf, placeKey, sortedParts, type Kehikko } from './
 import { readSpace, type SpaceStep } from './spaces.ts'
 import { PERSON_FRAME, cutOffs, cutOffWords, lastPrompt, midTurn, type CutOff } from './cutoff.ts'
 import { LABEL_CHARS, PROGRAM, WORDS, headOf, home, learnSession, learnedSession, recordFile, sessionName, type Active, type ActiveStatus, type Program, type Running, type State } from './program.ts'
-import { PLACE_TOKEN, assign, attach, born, byToken, follow, homeOf, isDetached, markSession, markSessions, note, projectRoot, readPlaces, readSettings, recordedIds, sighted, stayDetached, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
+import { PLACE_TOKEN, assign, attach, born, readsOnly, byToken, follow, homeOf, isDetached, markSession, markSessions, note, projectRoot, readPlaces, readSettings, recordedIds, sighted, stayDetached, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
 import { decisionReply, endReply, type AnswerWay, type Standing } from './told.ts'
 import { readKeptGuards, writeKeptGuards } from './restarted.ts'
 import { removeKit, sessionKit, sweepKits, writeUnguarded } from './skills.ts'
 import { WorkQueueLookup, askedProviders, type FindProviders } from './workQueue.ts'
 import { sessionFlags } from './settings.ts'
+
+/** The project's flags without its chosen agent (protocol 2.126.0: one that only reads runs the plan agent). */
+const withoutAgent = (flags: readonly string[]): string[] => flags.filter((one, i) => one !== '--agent' && flags[i - 1] !== '--agent')
 import { configDirOf, freshToken, hostDoors, onStartingHost, withOwnDoor, hostPlace, type DoorsAsked, type HostPlace, type SessionDoor } from './doorConfig.ts'
 import { readPlaceKey } from './place.ts'
 import { AGENT_ID, AGENT_TYPE, FOUND_MOST, isResearch, taskLine, type Found, type Told } from './research.ts'
@@ -449,6 +453,8 @@ export type Opening =
        * hand a session words to send.
        */
       prompt?: string
+      /** Protocol 2.126.0: a new conversation that only reads (a task's `prepare`). One recorded so is held to reading whatever this says (`readsOnly`). */
+      prepare?: true
       cols: number
       rows: number
     }
@@ -628,6 +634,8 @@ export interface Run {
   turnEnd: TurnEnd | null
   /** The step of a plan a task was started for (`startTask`, protocol 2.117.0): kept in the record once it is recorded, said beside its place. */
   step?: TaskStep
+  /** It only reads (protocol 2.126.0): every start and resume is held to it, and the record keeps it once the conversation is recorded. */
+  prepare?: true
   /**
    * The decision its agent asked the person for (`needs-decision`) and they have not answered: an
    * Inbox item of its own, kept through the turns that follow — a module's report or another session's
@@ -2226,7 +2234,7 @@ export class Runs {
    * (README, "A task's first prompt"), so there the person sends it. One that ends first takes the brief
    * with it. An OpenCode without this module's plugin names nothing, and its task is a failure that says so.
    */
-  async startTask(projectPath: string, place: NamedPlace, brief: string, title: string, given?: string, step?: TaskStep): Promise<{ ok: true; session: string } | { ok: false; why: string }> {
+  async startTask(projectPath: string, place: NamedPlace, brief: string, title: string, given?: string, step?: TaskStep, prepare = false): Promise<{ ok: true; session: string } | { ok: false; why: string }> {
     const root = projectRoot(projectPath)
     if (!root.ok) return { ok: false, why: root.error }
     this.know(root.value)
@@ -2239,7 +2247,9 @@ export class Runs {
       session: null,
       unwatched: true,
       /* A value that starts with a dash is not taken for `--prompt`: it would be read as a flag. */
-      prompt: brief.trimStart().startsWith('-') ? `Task: ${brief}` : brief,
+      /* One that only reads is told so first (protocol 2.126.0); its permissions are what hold it. */
+      prompt: ((said) => (said.trimStart().startsWith('-') ? `Task: ${said}` : said))(prepare ? `${PREPARE_SAYS.brief}\n\n${brief}` : brief),
+      ...(prepare ? { prepare: true as const } : {}),
       cols: 120,
       rows: 40,
     })
@@ -2844,6 +2854,9 @@ export class Runs {
     }
 
     const able = await this.program.supports(found.file)
+    /* Protocol 2.126.0: a conversation that only reads is held to it on every start and resume, or not run at all. */
+    const prepare = asked.prepare === true || readsOnly(projectPath, settled)
+    if (prepare && (!able.reads || !this.program.readOnly)) return { code: CLOSED.failed, why: `This ${this.program.name} cannot be held to reading (it reads no session folder, or has no --agent), so the conversation that only reads was not run. Update ${this.program.name}.` }
     /* Asked to report only when this copy loads a plugin from a per-run folder and there is
        somewhere to report to. Otherwise the session has no state, and everything else is as it was. */
     const port = this.port()
@@ -2877,7 +2890,7 @@ export class Runs {
     const settings = readSettings(projectPath)
     /* Its folder (`OPENCODE_CONFIG_DIR`): the doors, the plugin, the skills the person wrote for the
        kehikko and those of every module on it, for this one process, removed with it (skills.ts). */
-    const kit = able.configures ? await sessionKit(doors, { base: this.options.configBase, fetch: this.options.fetch, log: this.log, token, present, everywhere, kehikkoSkills, settings, tools: Boolean(able.tools), unguarded: unguardedHook(await this.workQueue.fresh()) }).catch((error: unknown) => {
+    const kit = able.configures ? await sessionKit(doors, { base: this.options.configBase, fetch: this.options.fetch, log: this.log, token, present, everywhere, kehikkoSkills, settings, tools: Boolean(able.tools), readOnly: prepare, unguarded: unguardedHook(await this.workQueue.fresh()) }).catch((error: unknown) => {
       this.log(`opencode: the session's folder could not be written — ${error instanceof Error ? error.message : String(error)}`)
       return null
     }) : null
@@ -2902,7 +2915,9 @@ export class Runs {
     const args = [
       ...(settled ? this.program.resume(settled) : this.program.fresh(id)),
       /* The project's own choices of model and agent (settings.ts); nothing that widens a permission. */
-      ...(able.configures ? sessionFlags(settings) : []),
+      /* One that only reads (protocol 2.126.0) runs the plan agent instead of the project's chosen one. */
+      ...(able.configures ? (prepare ? withoutAgent(sessionFlags(settings)) : sessionFlags(settings)) : []),
+      ...(prepare && this.program.readOnly ? this.program.readOnly() : []),
       /* A task's brief, as its first prompt: OpenCode's TUI takes `--prompt` on its home screen, a new
          session, and sends it (README, "Verified against OpenCode v1.19.5"). Last, so `readPs` stops
          before its words. Never beside `--session`. */
@@ -2993,6 +3008,7 @@ export class Runs {
       idleAt: 0,
       prompt: emptyPrompt(),
       ...(asked.prompt && !settled ? { briefed: true as const } : {}),
+      ...(prepare ? { prepare: true as const } : {}),
     }
     this.runs.set(id, run)
     this.keepWatching()
@@ -3086,7 +3102,7 @@ export class Runs {
     if (run.place) {
       /* Started here: it belongs here from its first moment, with its token. */
       if (this.taskIds.has(run.id)) this.taskIds.add(run.settled)
-      const written = born(run.projectPath, run.place, run.settled, run.token, { label, lastActive: known?.lastActive, ...(run.step ? { step: run.step } : {}) })
+      const written = born(run.projectPath, run.place, run.settled, run.token, { label, lastActive: known?.lastActive, ...(run.step ? { step: run.step } : {}), ...(run.prepare ? { prepare: true } : {}) })
       if (!written.ok) this.log(`opencode: ${written.error}`)
       run.place = null
       if (run.state) this.markWorking(run.projectPath, run.settled, run.state, !run.joined)

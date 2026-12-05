@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, test } from 'bun:test'
-import { chmodSync, copyFileSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -58,14 +58,41 @@ afterAll(() => {
  * (test/stand-in) taking 20 s to boot. `start` must answer within a second, accepting; a stand-in that
  * fails must reach the host as `tasks.report` failed, with why; one that boots as started.
  */
+/** Every run of the stand-in that held a conversation, its arguments (protocol 2.126.0). */
+const RUNS = join(dir(), 'runs')
+type Ran = { argv: string[]; config: { permission?: Record<string, unknown>; agent?: Record<string, { permission?: Record<string, unknown> }> } | null }
+const runLines = (): Ran[] => (existsSync(RUNS) ? readFileSync(RUNS, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Ran) : [])
+
+/** Held to reading, by OpenCode's own measure: the plan agent, and edit and bash denied in its folder, for its agents too. */
+function heldToReading(ran: Ran): boolean {
+  const at = ran.argv.findLastIndex((one) => one === '--agent')
+  const denies = (permission: Record<string, unknown> | undefined) => permission?.edit === 'deny' && permission?.bash === 'deny'
+  return at >= 0 && ran.argv[at + 1] === 'plan' && ran.argv.filter((one) => one === '--agent').length === 1 && denies(ran.config?.permission) && ['plan', 'build', 'general'].every((name) => denies(ran.config?.agent?.[name]?.permission))
+}
+
+/** Run the program again for a conversation this module started: its run ended first, as when the person closes and opens it. */
+async function resumed(conversation: string): Promise<{ ok: true } | { ok: false; why: string }> {
+  const live = theRuns()
+  const run = live.find(conversation)
+  if (!run) return { ok: false, why: 'This module runs no such conversation.' }
+  const { projectPath } = run
+  const place = run.at ?? run.place ?? { epic: null, parts: [], kehikko: null }
+  const id = run.settled ?? conversation
+  live.end(run.id)
+  await Bun.sleep(500)
+  const again = await (live as unknown as { start(path: string, id: string, asked: unknown): Promise<{ code?: number; why?: string }> }).start(projectPath, id, { what: 'session', projectPath, place, session: id, unwatched: true, cols: 80, rows: 24 })
+  return 'code' in again ? { ok: false, why: again.why ?? 'it would not resume' } : { ok: true }
+}
+
 function standIn(behaviour: { bootMs: number; fails?: boolean }): () => void {
   const bin = dir()
   for (const name of ['opencode', 'opencode.ts']) {
     copyFileSync(join(import.meta.dir, 'stand-in', name), join(bin, name))
     chmodSync(join(bin, name), 0o755)
   }
-  const had = { PATH: process.env.PATH, STANDIN_BOOT_MS: process.env.STANDIN_BOOT_MS, STANDIN_BOOT_FAILS: process.env.STANDIN_BOOT_FAILS }
+  const had = { PATH: process.env.PATH, STANDIN_BOOT_MS: process.env.STANDIN_BOOT_MS, STANDIN_BOOT_FAILS: process.env.STANDIN_BOOT_FAILS, STANDIN_RUNS: process.env.STANDIN_RUNS }
   process.env.PATH = `${bin}${delimiter}${process.env.PATH ?? ''}`
+  process.env.STANDIN_RUNS = RUNS
   process.env.STANDIN_BOOT_MS = String(behaviour.bootMs)
   if (behaviour.fails) process.env.STANDIN_BOOT_FAILS = '1'
   else delete process.env.STANDIN_BOOT_FAILS
@@ -136,6 +163,8 @@ test('meets the agent-module conformance', async () => {
     tasks: {
       start: startThroughTheDoor,
       program: async (behaviour) => standIn(behaviour),
+      /* Protocol 2.126.0: a conversation that only reads is run held to reading by the program's own setting, started or resumed. */
+      prepare: { held: () => runLines().map(heldToReading), resume: resumed },
     },
   })
 }, 60_000)

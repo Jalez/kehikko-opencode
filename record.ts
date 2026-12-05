@@ -233,6 +233,8 @@ export interface SessionEntry {
    * is opened it is resumed with this module's one sentence (`RESUME_LINE`), once.
    */
   resumeLine?: boolean
+  /** It only reads (`agent.tasks`' `start { prepare: true }`, protocol 2.126.0): every start and resume of it is held to reading. Never taken away. */
+  prepare?: true
 }
 
 /** A question as it is kept: when it was asked, its whole text and its choices. */
@@ -439,6 +441,8 @@ export function follow(projectPath: string | null | undefined, from: string, to:
     if (was?.home && !now.home) now.home = was.home
     if (was?.token && !now.token) now.token = was.token
     if (was?.step && !now.step) now.step = was.step
+    /* A copy of a conversation that only read still only reads (protocol 2.126.0). */
+    if (was?.prepare) now.prepare = true
     /* Its question too: asked by the conversation, not by the step behind it. */
     if (was?.decision) {
       now.decision ??= was.decision
@@ -546,7 +550,7 @@ export function born(
   place: NamedPlace,
   id: string,
   token: string | null,
-  about: { label?: string; lastActive?: number; step?: { module: string; epic: string; id: string } } = {},
+  about: { label?: string; lastActive?: number; step?: { module: string; epic: string; id: string }; prepare?: boolean } = {},
   now = Date.now(),
 ): Result<Places> {
   return change(projectPath, (places) => {
@@ -554,6 +558,7 @@ export function born(
     const entry = places.sessions[id]!
     if (token && PLACE_TOKEN.test(token)) entry.token = token
     if (about.step) entry.step = { module: about.step.module, epic: about.step.epic, id: about.step.id }
+    if (about.prepare) entry.prepare = true
     /* A disconnected one opened again at a place is not started there: it stays disconnected. */
     if (isDetached(places, id)) return
     listAt(places, place, id)
@@ -699,6 +704,7 @@ function describe(places: Places, id: string, about: { label?: string; lastActiv
     ...(was?.cutOff ? { cutOff: was.cutOff } : {}),
     ...(was?.decision ? { decision: was.decision } : {}),
     ...(was?.step ? { step: was.step } : {}),
+    ...(was?.prepare ? { prepare: true as const } : {}),
   }
 }
 
@@ -858,6 +864,7 @@ function tidy(raw: unknown): Places {
         cutOff?: { through?: unknown; open?: unknown }
         decision?: { at?: unknown; text?: unknown; choices?: unknown }
         step?: unknown
+        prepare?: unknown
         resumeLine?: unknown
       }
       const via = entry.seen?.via
@@ -883,6 +890,7 @@ function tidy(raw: unknown): Places {
         ...(cut ? { cutOff: cut } : {}),
         ...(decision ? { decision } : {}),
         ...(stepOf(entry.step) ? { step: stepOf(entry.step)! } : {}),
+        ...(entry.prepare === true ? { prepare: true as const } : {}),
         ...(entry.resumeLine === true ? { resumeLine: true } : {}),
       }
     }
@@ -971,4 +979,11 @@ function escapes(root: string, child: string): string | null {
     return `${child} could not be resolved, so nothing is read or written through it.`
   }
   return within(root, real) ? null : `${child} resolves to ${real}, outside the project. Refused rather than followed.`
+}
+
+/** Protocol 2.126.0: whether the record says this conversation only reads. False for one it does not hold, or cannot read. */
+export function readsOnly(projectPath: string, id: string | null | undefined): boolean {
+  if (!id) return false
+  const read = readPlaces(projectPath)
+  return read.ok && Object.hasOwn(read.value.sessions, id) && read.value.sessions[id]!.prepare === true
 }
