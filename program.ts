@@ -1,3 +1,4 @@
+import { settledTop, topOf, type Lineage, type Top } from 'kehikot-agent-kit/serve/top'
 import { execFile, execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs'
@@ -159,6 +160,8 @@ export interface Program {
   /** Protocol 2.126.0: the flags that hold a run to reading, added to every start and resume of a conversation that only reads (its permissions are in its folder: `READ_ONLY_PERMISSION` in skills.ts). */
   readOnly?(): string[]
   settled(projectPath: string, id: string, since: number): Promise<string | null>
+  /** The top-level conversation a recorded id belongs to (the kit's sub-agent rule, `topOf`): a sub-agent's is opened as its parent's; `orphan` when that is not here. */
+  topOf(projectPath: string, id: string): Promise<Top | null>
   sessions(projectPath: string, also?: readonly string[]): Promise<Recorded[]>
   install(env?: NodeJS.ProcessEnv): Install
   /** The environment the installer runs in: the one given, with the places `curl` and `brew` live added to PATH. */
@@ -585,11 +588,8 @@ export function headOf(id: string, _held?: ReadonlyMap<string, Recorded>, _live?
   return id
 }
 
-/** A place's name: one line, no control characters, never starting with a dash, short. */
-export function sessionName(words: readonly (string | null | undefined)[]): string {
-  const said = words.map((one) => (one ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean).join(' · ')
-  return said.replace(/^-+\s*/, '').slice(0, 120)
-}
+/** A place's name: one line, no control characters, never starting with a dash, short (the agent kit's). */
+export { sessionName } from 'kehikot-agent-kit/serve/names'
 
 /* ------------------------------------------------------------------------ *
  * A new session's id, which OpenCode chooses
@@ -622,9 +622,27 @@ async function exists(id: string): Promise<boolean> {
   return Boolean(rows?.some((row) => row.id === id))
 }
 
-async function settled(_projectPath: string, id: string): Promise<string | null> {
-  const real = LEARNED.get(id) ?? id
-  return (await exists(real)) ? real : null
+/** A recorded conversation's parent: the session that spawned it (`session.parent_id`, the task tool's child session). */
+const LINEAGE = async (_projectPath: string, id: string): Promise<Lineage | null> => {
+  if (!SESSION_ID.test(id)) return null
+  const rows = (await rowsOf(`select s.id as id, s.parent_id as parent from session s where s.id = ${literal(id)}`)) as unknown as { id: string; parent: unknown }[] | null
+  const parent = rows?.find((row) => row.id === id)?.parent
+  return typeof parent === 'string' && SESSION_ID.test(parent) && parent !== id ? { parent, root: null } : null
+}
+
+/**
+ * Whose a recorded conversation is, for the kit's sub-agent rule: `undefined` when there is no record of it,
+ * `null` for a top-level conversation, its parent for a sub-agent's (`LINEAGE`).
+ */
+export async function lineageOf(projectPath: string, id: string): Promise<Lineage | null | undefined> {
+  const one = id
+  if (!((await exists(one)))) return undefined
+  return LINEAGE(projectPath, one)
+}
+
+/** The conversation `id` is, once there is a record of it: its top-level conversation (the kit's rule), never a sub-agent's. */
+async function settled(projectPath: string, id: string): Promise<string | null> {
+  return settledTop(LEARNED.get(id) ?? id, (one) => lineageOf(projectPath, one))
 }
 
 /* ------------------------------------------------------------------------ *
@@ -873,6 +891,7 @@ export const PROGRAM: Program = {
   fresh,
   resume,
   settled,
+  topOf: (projectPath, id) => topOf(id, (one) => lineageOf(projectPath, one)),
   sessions,
   install,
   installEnvironment,

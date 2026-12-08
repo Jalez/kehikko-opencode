@@ -79,7 +79,7 @@ describe('the rows', () => {
   test('one listed with no view of it, and one the record alone tells of, are named too', () => {
     const listed: Unviewed = { session: B, projectPath: portal, at: { epic: null, parts: [], kehikko: null }, label: '', state: 'needs-you', since: 5, turned: true }
     expect(activityRows([], null, [listed])[0]!.label).toBe('portal (fix/login) · 0000bbbb')
-    const key = 'epic=-;parts=-;kehikko=-'
+    const key = ':kehikot.opencode'
     const places = {
       places: { [key]: { epic: null, parts: [], kehikko: null, sessions: [A], current: A } },
       sessions: { [A]: { label: '', added: '2023-11-14T22:13:20.000Z', cutOff: { through: 1, open: [{ at: 1, kind: 'ended', summary: 'x', tasks: 1 }] } } },

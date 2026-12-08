@@ -2,7 +2,7 @@ import type { Listing } from '../../doors.ts'
 import type { Elsewhere, Notice } from '../../live.ts'
 import { projectKey } from 'kehikot-module-protocol'
 
-import { kehikkoOf, placeKey, type Place } from '../../place.ts'
+import { contextSpace, kehikkoOf, placeKey, type Place } from '../../place.ts'
 import { placeSpace, type SpaceStep } from '../../spaces.ts'
 import type { State } from '../../program.ts'
 
@@ -112,12 +112,22 @@ export function standing(host: {
   projectId?: string | null
   /** `context.space`: the space the host stands in. */
   space?: { path: readonly SpaceStep[] } | null
+  /** `context.instance` (protocol 2.133.0): the instance the host says this is, by its space. */
+  instance?: { space?: readonly string[] } | null
+  /** `context.scope`: at `project` the place is the root space, the project itself. */
+  scope?: string | null
 }): Standing | null {
   if (host.where !== 'hosted' || !host.projectPath) return null
+  /* Filed under the space it stands in, at any depth (the kit's `contextSpace`): never the kehikko, and picks make no other place. */
+  const ids = contextSpace(host)
+  const named = host.space?.path ?? []
+  const root = ids.length === 0
   const place: Place = {
-    epic: host.epic,
-    parts: host.parts.filter((part) => part.picked).map((part) => part.id).sort(),
+    /* The epic and parts a host that reads them is told; none at the root, the project itself. */
+    epic: root ? null : host.epic,
+    parts: root ? [] : host.parts.filter((part) => part.picked).map((part) => part.id).sort(),
     kehikko: kehikkoOf(host.kehikko),
+    space: ids.map((id, at) => (named[at]?.id === id && named[at]?.name ? { id, name: named[at]!.name! } : { id })),
   }
   return {
     ...place,
@@ -125,7 +135,7 @@ export function standing(host: {
     ...(host.projectId ? { projectId: host.projectId } : {}),
     kehikkoName: host.kehikko?.name ?? '',
     partNames: Object.fromEntries(host.parts.filter((part) => part.picked && part.heading).map((part) => [part.id, part.heading!])),
-    ...(host.space?.path.length ? { space: host.space.path.map((step) => ({ id: step.id, ...(step.name ? { name: step.name } : {}) })) } : {}),
+    space: place.space as SpaceStep[],
     kehikkoId: host.kehikko?.id ?? null,
     key: placeKey(place),
   }
@@ -343,3 +353,6 @@ export function standingWords(
   }
   return null
 }
+
+/** What a person answered about a conversation another process has open: the agent kit's rule (`page/answers`). */
+export { answerFor, readAnswered, stillAnswered, type Answered } from 'kehikot-agent-kit/page/answers'

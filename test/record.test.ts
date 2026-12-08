@@ -47,8 +47,9 @@ describe('the record of which session belongs where', () => {
     attach(dir, BOTH, B)
     const read = places(dir)
     expect(sessionsAt(read, placeKey(METHODS))).toEqual([A, B])
+    /* Two parts picked are standing in the epic: its space (protocol 2.133.0). */
     expect(sessionsAt(read, placeKey(BOTH))).toEqual([B])
-    expect(sessionsAt(read, placeKey({ epic: 'thesis', parts: [], kehikko: { id: 3 } }))).toEqual([])
+    expect(sessionsAt(read, placeKey({ epic: 'thesis', parts: [], kehikko: { id: 3 } }))).toEqual([B])
   })
 
   test('the file can be read by a person: the key, and beside it the names', () => {
@@ -58,7 +59,7 @@ describe('the record of which session belongs where', () => {
     expect(written).toEqual({
       version: 1,
       places: {
-        'epic=thesis;parts=methods+results;kehikko=-': {
+        'thesis:kehikot.opencode': {
           epic: 'thesis',
           parts: ['methods', 'results'],
           kehikko: { id: 3, name: 'writing' },
@@ -185,7 +186,7 @@ describe('a place is its space’s, not its kehikko’s (protocol 2.133.0)', () 
   const D = '44444444-4444-4444-8444-444444444444'
   const WIDE = { epic: 'thesis', parts: ['methods'], kehikko: { key: 'wide' }, kehikkoName: 'Wide', kehikkoId: 3 }
   const NARROW = { epic: 'thesis', parts: ['methods'], kehikko: { key: 'narrow' }, kehikkoName: 'Narrow', kehikkoId: 4 }
-  const SPACE = 'epic=thesis;parts=methods;kehikko=-'
+  const SPACE = 'thesis/methods:kehikot.opencode'
   const file = (dir: string) => moduleFile(dir, ID, 'places')!
   const raw = (dir: string) => readFileSync(file(dir), 'utf8')
   /** A file as a release before spaces wrote it: entries under keys with a kehikko in them. */
@@ -240,8 +241,8 @@ describe('a place is its space’s, not its kehikko’s (protocol 2.133.0)', () 
     const read = places(dir)
     /* Narrow was used last: its conversation is the space's, Wide's are in its list. */
     expect(read.places[SPACE]).toEqual({ epic: 'thesis', parts: ['methods'], kehikko: { key: 'narrow', name: 'Narrow' }, sessions: [C, A, B], current: C, own: C })
-    expect(read.places['epic=thesis;parts=-;kehikko=-']).toMatchObject({ sessions: [D], current: D, kehikko: { id: 3, name: 'Old' } })
-    expect(Object.keys(read.places).sort()).toEqual(['epic=thesis;parts=-;kehikko=-', SPACE])
+    expect(read.places['thesis:kehikot.opencode']).toMatchObject({ sessions: [D], current: D, kehikko: { id: 3, name: 'Old' } })
+    expect(Object.keys(read.places).sort()).toEqual([SPACE, 'thesis:kehikot.opencode'])
     /* Reading wrote nothing. */
     expect(raw(dir)).toBe(before)
     /* The next write keeps every older entry as it was, beside the space's. */

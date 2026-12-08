@@ -57,7 +57,7 @@ describe('the declaration', () => {
   test('is in the manifest, parses, is the person’s, and defaults to on as the file does', () => {
     expect(MANIFEST.declares.settings).toEqual(SETTINGS)
     expect(settingsDeclarationSchema.parse(SETTINGS)).toEqual(SETTINGS)
-    expect(SETTINGS.map((one) => one.key)).toEqual(['resumeCutOff', 'model', 'agent', 'approvals', 'wakeOnMessages', 'actOnMessages', 'remindTurnEnd'])
+    expect(SETTINGS.map((one) => one.key)).toEqual(['resumeCutOff', 'model', 'agent', 'approvals', 'folders', 'remindTurnEnd', 'wakeOnMessages', 'actOnMessages'])
     expect(SETTINGS[0]).toMatchObject({ key: 'resumeCutOff', type: 'boolean', default: true, scope: 'project', personOnly: true })
     expect(SETTINGS.every((one) => one.personOnly)).toBe(true)
     expect(readSettings(project)).toEqual(DEFAULTS)
@@ -145,4 +145,9 @@ describe('who may change it', () => {
     expect((await set({ key: 'resumeCutOff', value: false, by: 'person', pass: PASS })).outcome).toBe('refused')
     expect(readSettings(project).resumeCutOff).toBe(true)
   })
+})
+
+test('other folders: OpenCode is told each is allowed, everything under it, beside the approvals', () => {
+  expect(permissionOf({ ...DEFAULTS, approvals: 'ask', folders: ['/Users/someone/notes'] })).toEqual({ external_directory: { '/Users/someone/notes/**': 'allow' }, edit: 'ask', bash: { '*': 'ask' } })
+  expect(permissionOf(DEFAULTS)).toEqual({})
 })

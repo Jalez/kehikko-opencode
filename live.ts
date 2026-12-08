@@ -3,10 +3,11 @@ import { existsSync, readFileSync } from 'node:fs'
 import { open as openFile, stat } from 'node:fs/promises'
 import type { IncomingMessage } from 'node:http'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 import type { Duplex } from 'node:stream'
 
-import { WAITING, saidName } from './names.ts'
+import { WAITING, placeName as kitPlaceName, saidName } from './names.ts'
+import { CLOSED_ORPHANED, ORPHANED, type Top } from 'kehikot-agent-kit/serve/top'
 import { PROJECT_ID, projectFile, readProjectFile } from 'kehikot-module-protocol'
 import { PREPARE_SAYS } from 'kehikot-module-protocol'
 import { RESUME_WINDOW_MS, cutOffByRestart, keepsCutOffMark, restartOf, resumeLine } from 'kehikot-module-protocol'
@@ -15,18 +16,19 @@ import { workFactsOf, askHost, messageDelivery, mintTicket, pasted, sameTicket, 
 import type { DeliveryState, RecordedPlaceResult, SessionFacts } from 'kehikot-module-protocol'
 import { DECISION_EVENT, DELIVER_MOST, LIMITS, isPersonMessage, wakeMessages, RESEARCH_COMPLETE_EVENT, STALLED_EVENT, TURN_EVENTS, TURN_KINDS, TURN_REMINDER, toldReply, turnEnd, turnQuestion, turnReminder, type ActivityQuestion, type TurnEnd, type TurnKind, type TurnReminder } from 'kehikot-module-protocol'
 
-import { emptyPrompt, promptAfter, typedByPerson, type Prompt } from './input.ts'
+import { emptyPrompt, promptAfter, typedByPerson, type Prompt } from 'kehikot-agent-kit/page/input'
 import { Gauges, contextOf, type Context, type Reported } from './meter.ts'
-import { isKehikkoKey, kehikkoOf, placeKey, readPlaceKey, sortedParts, type Kehikko } from './place.ts'
+import { isKehikkoKey, kehikkoOf, placeKey, readPlaceKey, sortedParts, spaceOf, type Kehikko } from './place.ts'
 import { readSpace, type SpaceStep } from './spaces.ts'
 import { PERSON_FRAME, cutOffs, cutOffWords, lastPrompt, midTurn, type CutOff } from './cutoff.ts'
-import { LABEL_CHARS, PROGRAM, WORDS, headOf, home, learnSession, learnedSession, recordFile, sessionName, type Active, type ActiveStatus, type Program, type Running, type State } from './program.ts'
+import { LABEL_CHARS, PROGRAM, WORDS, headOf, home, learnSession, learnedSession, recordFile, type Active, type ActiveStatus, type Program, type Running, type State } from './program.ts'
 import { PLACE_TOKEN, assign, attach, born, readsOnly, byToken, follow, homeOf, isDetached, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readSettings, recordedIds, sighted, stayDetached, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
-import { decisionReply, endReply, type AnswerWay, type Standing } from './told.ts'
+import { decisionReply, endReply, type AnswerWay, type Standing } from 'kehikot-agent-kit/serve/told'
 import { readKeptGuards, writeKeptGuards } from './restarted.ts'
 import { removeKit, sessionKit, sweepKits, writeUnguarded } from './skills.ts'
-import { WorkQueueLookup, askedProviders, type FindProviders } from './workQueue.ts'
+import { WorkQueueLookup, askedProviders, keptAt, type FindProviders } from './workQueue.ts'
 import { sessionFlags } from './settings.ts'
+import { extraFolders } from './folders.ts'
 
 /** The project's flags without its chosen agent (protocol 2.126.0: one that only reads runs the plan agent). */
 const withoutAgent = (flags: readonly string[]): string[] => flags.filter((one, i) => one !== '--agent' && flags[i - 1] !== '--agent')
@@ -360,14 +362,14 @@ const RESUMED_FOR = 24 * 60 * 60_000
 export const ENGAGED_GRACE = 30_000
 
 /**
- * What a session is called in OpenCode's own lists, from where it belongs:
- * the project's folder, the epic, the picked parts by their headings, the
- * kehikko — `hippos-portal · kiosk-info-reel · Reel · main`.
+ * What a session is called in OpenCode's own lists, from where it belongs: the agent kit's (`placeName`), the
+ * same in every agent module — the project's folder, each step of its space by name, the kehikko.
  */
 export function placeName(projectPath: string, place: NamedPlace | null): string {
-  if (!place) return sessionName([basename(projectPath)])
-  const parts = place.parts.map((id, at) => place.partNames?.[at] || id)
-  return sessionName([basename(projectPath), place.epic, parts.join(' + '), place.kehikkoName])
+  if (!place) return kitPlaceName(projectPath, null)
+  /* Each step by the name the host said; a host before spaces said only its one part's heading. */
+  const space = (place.space ?? spaceOf(place).map((id): { id: string; name?: string } => ({ id }))).map((step, at) => (step.name || at !== 1 || place.parts.length !== 1 || !place.partNames?.[0] ? step : { ...step, name: place.partNames[0] }))
+  return kitPlaceName(projectPath, { space, ...(place.kehikkoName ? { kehikkoName: place.kehikkoName } : {}) })
 }
 
 /**
@@ -385,6 +387,8 @@ export const CLOSED = {
   silent: 4408,
   /** The session is open in another process that cannot be attached to, and nothing was started. The page asks. */
   elsewhere: 4409,
+  /** What a place recorded is a sub-agent's conversation whose parent is not on this computer (the kit's `ORPHANED`). */
+  orphaned: CLOSED_ORPHANED,
   /** Ended on a person's press to be resumed in the project's new folder: the page opens it again at once. */
   moved: 4002,
   failed: 4500,
@@ -1406,7 +1410,7 @@ export class Runs {
     this.watchEvery = options.watchEvery === undefined ? WATCH_EVERY : options.watchEvery
     const meterEvery = options.meterEvery === undefined ? METER_EVERY : options.meterEvery
     if (meterEvery !== null) setInterval(() => this.meters(), meterEvery).unref?.()
-    this.workQueue = new WorkQueueLookup(options.services ?? (async () => []), options.services ? join(configDirOf(options.configBase), 'work-queue.json') : null, this.now)
+    this.workQueue = new WorkQueueLookup(options.services ?? (async () => []), options.services ? keptAt(join(configDirOf(options.configBase), 'work-queue.json')) : null, this.now)
     /* What a running session's guard hook says when Kehikot is away follows the work queue now named. */
     this.workQueue.onChange((queue) => {
       const line = unguardedHook(queue)
@@ -1711,8 +1715,14 @@ export class Runs {
     /* A question seen is not news until it is asked again: moving on clears the mark (`saw`). */
     const moved = state !== 'needs-you'
     const written = markSession(projectPath, id, (entry) => {
-      const looked = moved && entry.looked !== undefined
+      let looked = moved && entry.looked !== undefined
       if (looked) delete entry.looked
+      /* Working or finishing is a turn: kept (the kit's restart state), so that after a restart a conversation
+         that is waiting is known to have had one (`hadTurn`), and an empty one is not "needs you". */
+      if (moved && !entry.turned) {
+        entry.turned = true
+        looked = true
+      }
       if (working) {
         if (entry.working) return looked
         entry.working = new Date(this.now()).toISOString()
@@ -1853,8 +1863,8 @@ export class Runs {
             label: listed.name || places.sessions[head]?.label || places.sessions[id]?.label || '',
             state,
             since: state === null ? (was && was.state === null ? was.since : this.now()) : this.entered(projectPath, head, state),
-            /* Called something in the record: something was said in it. (OpenCode runs no background session, so this is never reached.) */
-            turned: Boolean(places.sessions[head]?.label || places.sessions[id]?.label),
+            /* Had a turn as the record keeps it (the kit's restart state), or is called something: something was said in it. */
+            turned: Boolean(places.sessions[head]?.turned || places.sessions[head]?.label || places.sessions[id]?.label),
             ...(state === 'needs-you' && places.sessions[head]?.looked ? { seen: true } : {}),
           })
         }
@@ -2335,6 +2345,25 @@ export class Runs {
   }
 
   /**
+   * The conversation a recorded id is to be opened as (`Program.topOf`, the kit's rule): itself, or — for a
+   * sub-agent's — the conversation that spawned it, which then takes its place wherever the record names it
+   * (`follow`). `orphan` when that conversation is not on this computer.
+   */
+  private async topOf(projectPath: string, id: string): Promise<Top | null> {
+    const top = await this.program.topOf(projectPath, id).catch(() => null)
+    if (!top || 'orphan' in top) {
+      if (top) this.log(`opencode: ${id} is a sub-agent's conversation and the one that spawned it is not on this computer — nothing was started`)
+      return top
+    }
+    if (top.id === id) return top
+    const known = (await this.program.sessions(projectPath, [top.id])).find((one) => one.id === top.id)
+    const moved = follow(projectPath, id, top.id, { label: known?.label, lastActive: known?.lastActive })
+    if (!moved.ok) this.log(`opencode: ${moved.error}`)
+    this.log(`opencode: ${id} is a sub-agent's conversation — opened as the one that spawned it, ${top.id}, which the record now names in its place`)
+    return top
+  }
+
+  /**
    * Open a session for a viewer: attach to it if it is running, start it if
    * it is not. `session: null` is a new one.
    *
@@ -2353,6 +2382,18 @@ export class Runs {
     if (!root.ok) return { code: CLOSED.refused, why: root.error }
     const projectPath = root.value
     this.know(projectPath)
+
+    /* A sub-agent's conversation recorded as the place's (the kit's rule, the same in every agent module): never
+       resumed by itself but as the conversation that spawned it, which the record is rewritten to; one whose parent
+       is not here is said in plain words. */
+    if (asked.session && !this.find(asked.session)) {
+      const top = await this.topOf(projectPath, asked.session)
+      if (top && 'orphan' in top) return { code: CLOSED.orphaned, why: ORPHANED }
+      if (top && top.id !== asked.session) {
+        viewer.say({ session: top.id })
+        asked = { ...asked, session: top.id }
+      }
+    }
 
     const running = asked.session ? this.find(asked.session) : null
     if (running) {
@@ -2894,7 +2935,7 @@ export class Runs {
     const settings = readSettings(projectPath)
     /* Its folder (`OPENCODE_CONFIG_DIR`): the doors, the plugin, the skills the person wrote for the
        kehikko and those of every module on it, for this one process, removed with it (skills.ts). */
-    const kit = able.configures ? await sessionKit(doors, { base: this.options.configBase, fetch: this.options.fetch, log: this.log, token, present, everywhere, kehikkoSkills, settings, tools: Boolean(able.tools), readOnly: prepare, unguarded: unguardedHook(await this.workQueue.fresh()) }).catch((error: unknown) => {
+    const kit = able.configures ? await sessionKit(doors, { base: this.options.configBase, fetch: this.options.fetch, log: this.log, token, present, everywhere, kehikkoSkills, settings: { ...settings, folders: extraFolders(settings.folders, projectPath) }, tools: Boolean(able.tools), readOnly: prepare, unguarded: unguardedHook(await this.workQueue.fresh()) }).catch((error: unknown) => {
       this.log(`opencode: the session's folder could not be written — ${error instanceof Error ? error.message : String(error)}`)
       return null
     }) : null
@@ -3015,6 +3056,11 @@ export class Runs {
       ...(prepare ? { prepare: true as const } : {}),
     }
     this.runs.set(id, run)
+    /* Had a turn before a restart (the kit's restart state): a question from it is a real one. */
+    if (run.settled) {
+      const recorded = readPlaces(projectPath)
+      if (recorded.ok && Object.hasOwn(recorded.value.sessions, run.settled) && recorded.value.sessions[run.settled]!.turned) run.turned = true
+    }
     this.keepWatching()
     this.log(`opencode: ${found.file} ${settled ? `resume ${settled}` : '(new)'}${tells ? ', asked to report' : ''}${doors.length ? `, ${doors.length} door${doors.length === 1 ? '' : 's'}` : ''}${kit?.skills.length ? `, ${kit.skills.length} skill${kit.skills.length === 1 ? '' : 's'}` : ''}${line ? ', told it was cut off' : ''} in ${projectPath} (pid ${pty.pid})`)
     if (copyOf) this.log(`opencode: ${settled} is open in another process (pid ${copyOf.pid ?? '?'}) and a person chose to open it here anyway`)

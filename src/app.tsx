@@ -9,6 +9,7 @@ import type { Listing } from '../doors.ts'
 import type { Command, Elsewhere } from '../live.ts'
 import type { Context } from '../meter.ts'
 import { ID, NOTICES } from '../ids.ts'
+import { answers } from './view/answers.ts'
 import type { State } from '../program.ts'
 import { api as realApi, type Api } from './api.ts'
 import { NoConversationBar } from './view/bar.tsx'
@@ -22,6 +23,8 @@ import { FOOT, SAID_MS, WORKING, footerItems, type FooterState } from './view/fo
 import { ContextLine } from './view/meter.tsx'
 import {
   COPY,
+  answerFor,
+  stillAnswered,
   MOST_VIEWS,
   SETTLE_MS,
   brief,
@@ -217,10 +220,14 @@ export function App() {
      place is, and the id and the name are written beside it. */
   const space = host.context?.space ?? null
   const spaceSaid = space ? JSON.stringify(space.path) : ''
+  /* The instance the host says this is (protocol 2.133.0), and the mode's scope: at `project` the root space. */
+  const instance = (host.context as { instance?: { space?: readonly string[] } | null } | null)?.instance ?? null
+  const instanceSaid = instance?.space ? instance.space.join('/') : null
+  const scope = host.context?.scope ?? null
   const at = useMemo(
-    () => standing({ where, projectPath, projectId, epic, parts, kehikko, space }),
+    () => standing({ where, projectPath, projectId, epic, parts, kehikko, space, instance, scope }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [where, projectPath, projectId, epic, parts, kehikko?.key, kehikko?.id, kehikko?.name, spaceSaid],
+    [where, projectPath, projectId, epic, parts, kehikko?.key, kehikko?.id, kehikko?.name, spaceSaid, instanceSaid, scope],
   )
   const server = useServerStanding()
   const cover = coverFor({ where, projectPath, server })
@@ -398,7 +405,7 @@ export function Sessions({
    * Kept only while the canvas stays on the place — coming back asks the
    * program again, since what is running is never remembered.
    */
-  const [blocked, setBlocked] = useState<{ place: string; session: string; there: Elsewhere | null; left: boolean } | null>(null)
+  const [blocked, setBlocked] = useState<{ place: string; session: string; there: Elsewhere | null; left: boolean; copy?: true } | null>(null)
   /** What each view turned out to be: a view of a background session, a copy, or one resumed unchecked. */
   const [hows, setHows] = useState<Record<number, { background?: Elsewhere; copyOf?: Elsewhere; unchecked?: 'too-old' | 'failed' }>>({})
   /**
@@ -581,12 +588,38 @@ export function Sessions({
     if (blocked && blocked.place === id) return
     const step = decide(here, remembered.at(projectOf(at)).read(at.key))
     if (step.do !== 'open') return
-    if (step.session) return opened.current(step.session)
+    if (step.session) {
+      /* Answered before, about the process that has it now: the answer stands, and nothing is asked
+         (the agent kit's `page/answers`). Another process, or none: the answer lapsed. */
+      const scope = projectOf(at)
+      const answered = answers.read(scope, step.session)
+      const there = here.sessions.find((one) => one.id === step.session)?.elsewhere
+      if (answered && stillAnswered(answered, there) && id !== null) {
+        if (answered.answer === 'copy') return opened.current(step.session, true)
+        setBlocked({ place: id, session: step.session, there: there ?? null, left: true })
+        return
+      }
+      if (answered) answers.keep(scope, step.session, null)
+      return opened.current(step.session)
+    }
     /* A new session waits a moment for the canvas to stop moving. */
     const waited = setTimeout(() => opened.current(null), settleMs)
     return () => clearTimeout(waited)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [here, view === null, installing === null, blocked === null])
+
+  /* The server refused a session the person already chose a copy of, while the same process has it: the copy, again, unasked. */
+  useEffect(() => {
+    if (!at || !here || view || installing || !blocked?.copy || blocked.place !== id) return
+    opened.current(blocked.session, true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [blocked, view === null, installing === null])
+
+  /** "Open a copy": kept as the answer for as long as the same process has the conversation, then opened. */
+  const copyHere = (stuck: { session: string; there: Elsewhere | null }) => {
+    if (at) answers.keep(projectOf(at), stuck.session, answerFor('copy', stuck.there))
+    open(stuck.session, true)
+  }
 
   /*
    * A conversation connected to this place while something else is on screen:
@@ -670,7 +703,13 @@ export function Sessions({
     if (heard.commanded) setCommanded((all) => ({ ...all, [one.n]: { ...heard.commanded!, at: Date.now() } }))
     if (heard.elsewhere) {
       const session = heard.session ?? one.session
-      if (session) setBlocked({ place: placeId(one.at), session, there: heard.elsewhere, left: false })
+      if (session) {
+        const scope = projectOf(one.at)
+        const answered = answers.read(scope, session)
+        const still = stillAnswered(answered, heard.elsewhere)
+        if (answered && !still) answers.keep(scope, session, null)
+        setBlocked({ place: placeId(one.at), session, there: heard.elsewhere, left: still && answered.answer === 'leave', ...(still && answered.answer === 'copy' ? { copy: true as const } : {}) })
+      }
       return
     }
     if (heard.moved !== undefined) setMoves((all) => ({ ...all, [one.n]: heard.moved ?? null }))
@@ -766,7 +805,7 @@ export function Sessions({
 
   /* The question about a session that is open elsewhere, for this place, until it is answered. */
   const stuck = blocked && blocked.place === id && !view ? blocked : null
-  const questioning = Boolean(at && here && !installing && stuck && !stuck.left)
+  const questioning = Boolean(at && here && !installing && stuck && !stuck.left && !stuck.copy)
   /* Answered "Leave it": nothing is on screen, and one sentence says so. */
   const leftAlone = Boolean(at && here && !installing && stuck?.left)
   const stuckLabel = stuck ? labels[stuck.session] || [...(here?.sessions ?? []), ...(here?.others ?? [])].find((one) => one.id === stuck.session)?.label || '' : ''
@@ -1102,10 +1141,11 @@ export function Sessions({
             label={stuckLabel}
             there={stuck.there}
             onLeave={() => {
+              if (at) answers.keep(projectOf(at), stuck.session, answerFor('leave', stuck.there))
               setBlocked((was) => (was ? { ...was, left: true } : was))
               setAgain((n) => n + 1)
             }}
-            onCopy={() => open(stuck.session, true)}
+            onCopy={() => copyHere(stuck)}
           />
         </div>
       )}
@@ -1117,7 +1157,7 @@ export function Sessions({
           <Cover state="empty" name={NAME}>
             {`${stuckLabel ? `“${brief(stuckLabel, 60)}”` : 'This conversation'} stays open in the other ${here.program.name} process. Nothing was started here.`}
           </Cover>
-          <Button size="sm" variant="outline" className="h-7 px-3 text-xs" title={COPY.means} onClick={() => open(stuck.session, true)}>
+          <Button size="sm" variant="outline" className="h-7 px-3 text-xs" title={COPY.means} onClick={() => copyHere(stuck)}>
             {COPY.word}
           </Button>
         </div>

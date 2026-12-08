@@ -4,7 +4,7 @@ import { SETTINGS, SETTINGS_FILE, settingIssue } from './settings.ts'
 
 import { TICKET, elsewhereOf, sameProject, theRuns, type Elsewhere, type Run, type Runs } from './live.ts'
 import { ADOPT, DELIVER_PATH, ID, MANIFEST as DECLARED, VERSION } from './manifest.ts'
-import { isKehikkoKey, kehikkoOf, placeKey, readPlaceKey, type Place } from './place.ts'
+import { isKehikkoKey, kehikkoOf, placeKey, readPlaceKey, spaceKeyOf, type Place } from './place.ts'
 import { PROGRAM, headOf, home, type Program, type Recorded, type Running, type State } from './program.ts'
 import { PLACE_TOKEN, WHERE, assign, detach, follow, homeOf, isDetached, ownOf, projectRoot, readPlaces, readSettings, recordedIds, rekey, sessionsAt, writeSettings, type Places } from './record.ts'
 import { here } from './here.ts'
@@ -342,7 +342,10 @@ export async function listing(
 ): Promise<Listing | { ok: false; error: string }> {
   const root = projectRoot(projectPath)
   if (!root.ok) return root
-  if (!readPlaceKey(key)) return { ok: false, error: 'That is not a place.' }
+  /* A key an older page spelled (epic, parts and kehikko) is its space's: asked for under the one spelling. */
+  const filed = spaceKeyOf(key)
+  if (!filed) return { ok: false, error: 'That is not a place.' }
+  key = filed
   const recorded = readPlaces(root.value)
   if (!recorded.ok) return recorded
   /* The page framed in this project: the background sessions of all its places are listed from now on, viewed or not. */

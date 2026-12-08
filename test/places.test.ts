@@ -84,7 +84,8 @@ describe('the place the canvas is about', () => {
       kehikkoName: 'writing',
       partNames: {},
       kehikkoId: 3,
-      key: 'epic=thesis;parts=methods+results;kehikko=-',
+      space: [{ id: 'thesis' }],
+      key: 'thesis:kehikot.opencode',
     })
   })
 
@@ -98,7 +99,8 @@ describe('the place the canvas is about', () => {
       kehikkoName: 'writing',
       partNames: {},
       kehikkoId: 3,
-      key: 'epic=thesis;parts=methods+results;kehikko=-',
+      space: [{ id: 'thesis' }],
+      key: 'thesis:kehikot.opencode',
     })
     /* Removed from the host and added again: 3, then 28. The same place. */
     const again = standing({ ...host, kehikko: { id: 28, name: 'writing', key: '4072c9e5' } })!
@@ -113,7 +115,7 @@ describe('the place the canvas is about', () => {
     const numbered = standing({ ...host, kehikko: { id: 12345678, name: 'writing' } })!
     expect(keyed.kehikko).toEqual({ key: '12345678' })
     expect(numbered.kehikko).toEqual({ id: 12345678 })
-    expect(keyed.key).toBe('epic=thesis;parts=methods+results;kehikko=-')
+    expect(keyed.key).toBe('thesis:kehikot.opencode')
     expect(numbered.key).toBe(keyed.key)
   })
 
@@ -140,7 +142,7 @@ describe('the place the canvas is about', () => {
   })
 
   test('no epic, no parts and no kehikko is still a place', () => {
-    expect(standing({ ...host, epic: null, parts: [], kehikko: null })!.key).toBe('epic=-;parts=-;kehikko=-')
+    expect(standing({ ...host, epic: null, parts: [], kehikko: null })!.key).toBe(':kehikot.opencode')
   })
 })
 
@@ -307,9 +309,9 @@ describe('a place in words says "space" (protocol 2.92.0)', () => {
     expect(placeWords({ epic: null, parts: [], kehikko: 'writing' })).toBe('writing')
   })
 
-  test('standing carries the host’s space, and none from an older host', () => {
+  test('standing carries the host’s space, and from an older host the space its epic and parts map to', () => {
     const host = { where: 'hosted' as const, projectPath: '/p', epic: 'thesis', parts: [], kehikko: null }
     expect(standing({ ...host, space: { path: [{ id: 'thesis', name: 'Thesis' }, { id: 'results' }] } })?.space).toEqual([{ id: 'thesis', name: 'Thesis' }, { id: 'results' }])
-    expect(standing(host)?.space).toBeUndefined()
+    expect(standing(host)?.space).toEqual([{ id: 'thesis' }])
   })
 })

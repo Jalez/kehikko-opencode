@@ -89,6 +89,7 @@ function machine() {
         supports: async () => ({ ok: true, missing: null, tells: true, lists: true, names: false, configures: true, plugins: true, backgrounds: false, tools: true }),
         active: async () => ({ known: true, active: [...running.values()] }),
         settled: async (projectPath, id) => (held.get(projectPath)?.some((one) => one.id === id) ? id : null),
+        topOf: async (projectPath, id) => (held.get(projectPath)?.some((one) => one.id === id) ? { id } : null),
         sessions: async (projectPath) => held.get(projectPath) ?? [],
         environment: () => ({ PATH: '/bin' }),
       }

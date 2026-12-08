@@ -8,6 +8,9 @@ import { DEFAULTS, settingsOf, type Settings } from './settings.ts'
 export type { Settings } from './settings.ts'
 import { ID } from './manifest.ts'
 import type { SpaceStep } from './spaces.ts'
+import { foldPlaces, writtenPlaces } from 'kehikot-agent-kit/record/places'
+import { restartOf } from 'kehikot-agent-kit/record/restart'
+
 import { isKehikkoKey, placeKey, readPlaceKey, sortedParts, spaceKeyOf, type Place } from './place.ts'
 
 /** A place token's spelling (protocol 2.4.0, `PLACE_TOKEN`). Written out here until the protocol pin moves. */
@@ -232,7 +235,9 @@ export interface SessionEntry {
    * A restart cut it off mid-turn and the person's setting says to carry on: the next time its place
    * is opened it is resumed with this module's one sentence (`RESUME_LINE`), once.
    */
-  resumeLine?: boolean
+  resumeLine?: true
+  /** Seen working or finishing at least once: it has had a turn, so a question from it is a real one, after a restart too (the kit's restart state). */
+  turned?: true
   /** It only reads (`agent.tasks`' `start { prepare: true }`, protocol 2.126.0): every start and resume of it is held to reading. Never taken away. */
   prepare?: true
 }
@@ -249,9 +254,9 @@ export interface Places {
   places: Record<string, PlaceEntry>
   sessions: Record<string, SessionEntry>
   /**
-   * Entries filed under a key with a kehikko in it, by a release from before a place was its space's
-   * (protocol 2.133.0). Kept in the file as they were and never looked up: what they held is the
-   * space's entry now (`fold`). Not written as a field of its own — they go back into `places`.
+   * Entries filed under an older key (epic, parts and kehikko), by a release from before a place was its
+   * space's instance (protocol 2.133.0). Kept in the file as they were and never looked up: what they held
+   * is the space's entry now (`foldPlaces`). Not written as a field of its own — they go back into `places`.
    */
   filed?: Record<string, PlaceEntry>
 }
@@ -449,9 +454,10 @@ export function homeOf(places: Places, id: string): string | null {
  * the kehikko it was last on, what a host and an agent are still told (protocol 2.133.0 files by the space).
  * Null for anything that is not a key.
  */
-export function placeAt(places: Places | null | undefined, key: string): Place | null {
+export function placeAt(places: Places | null | undefined, key: string): (Omit<Place, 'space'> & { space: SpaceStep[] }) | null {
   const place = readPlaceKey(key)
-  if (!place || place.kehikko !== null) return place
+  if (!place) return null
+  if (place.kehikko !== null) return place
   const entry = places && Object.hasOwn(places.places, key) ? places.places[key] : undefined
   return { ...place, kehikko: besideOf(entry?.kehikko) }
 }
@@ -662,6 +668,7 @@ function describe(places: Places, id: string, about: { label?: string; lastActiv
     ...(was?.decision ? { decision: was.decision } : {}),
     ...(was?.step ? { step: was.step } : {}),
     ...(was?.prepare ? { prepare: true as const } : {}),
+    ...restartOf(was),
   }
 }
 
@@ -731,7 +738,7 @@ function change(projectPath: string | null | undefined, edit: (places: Places) =
   if (edit(read.value) === false) return read
   unshared(file.value)
   const temporary = `${file.value}.${process.pid}.tmp`
-  writeFileSync(temporary, `${JSON.stringify(written(read.value), null, 2)}\n`)
+  writeFileSync(temporary, `${JSON.stringify(writtenPlaces(read.value), null, 2)}\n`)
   renameSync(temporary, file.value)
   return read
 }
@@ -823,6 +830,7 @@ function tidy(raw: unknown): Places {
         decision?: { at?: unknown; text?: unknown; choices?: unknown }
         step?: unknown
         prepare?: unknown
+        turned?: unknown
         resumeLine?: unknown
       }
       const via = entry.seen?.via
@@ -849,56 +857,12 @@ function tidy(raw: unknown): Places {
         ...(decision ? { decision } : {}),
         ...(stepOf(entry.step) ? { step: stepOf(entry.step)! } : {}),
         ...(entry.prepare === true ? { prepare: true as const } : {}),
-        ...(entry.resumeLine === true ? { resumeLine: true } : {}),
+        ...restartOf(entry),
       }
     }
   }
-  return fold(out)
-}
-
-/**
- * A place is its SPACE's (protocol 2.133.0): entries an older release filed under a key with a kehikko in
- * it are found here, lazily, and nothing is deleted.
- *
- * - The entries of one space (its epic and parts) under one or more kehikot, and none under the space's
- *   own key yet: the space's entry is made from them. Every conversation is listed, the most recent
- *   entry's first, and its own and last open are the space's — so a kehikko swap opens the conversation
- *   the person last had there, and the others are in the space's list, its history.
- * - The space's own entry is there already: it is the space's, and the older entries are not folded in again
- *   (a conversation a person took off it does not come back).
- * - The older entries stay in the file exactly as they were (`filed`), never looked up again.
- * - A conversation that belonged to an older key belongs to its space's.
- */
-function fold(out: Places): Places {
-  const filed: Record<string, PlaceEntry> = {}
-  const groups = new Map<string, [string, PlaceEntry][]>()
-  for (const [key, entry] of Object.entries(out.places)) {
-    const space = spaceKeyOf(key)
-    if (space === null || space === key) continue
-    filed[key] = entry
-    delete out.places[key]
-    groups.set(space, [...(groups.get(space) ?? []), [key, entry]])
-  }
-  if (!Object.keys(filed).length) return out
-  out.filed = filed
-  const lastOf = (entry: PlaceEntry): string => entry.sessions.map((id) => out.sessions[id]?.lastActive ?? out.sessions[id]?.added ?? '').sort().at(-1) ?? ''
-  for (const [space, entries] of groups) {
-    if (Object.hasOwn(out.places, space)) continue
-    const newest = [...entries].sort(([, a], [, b]) => lastOf(b).localeCompare(lastOf(a)))
-    const [, lead] = newest[0]!
-    out.places[space] = {
-      epic: lead.epic,
-      parts: lead.parts,
-      kehikko: lead.kehikko,
-      sessions: [...new Set(newest.flatMap(([, entry]) => entry.sessions))],
-      ...(lead.current ? { current: lead.current } : {}),
-      ...(lead.own ? { own: lead.own } : {}),
-    }
-  }
-  for (const session of Object.values(out.sessions)) {
-    if (session.home) session.home = spaceKeyOf(session.home) ?? session.home
-  }
-  return out
+  /* A place is its space's instance (protocol 2.133.0): older entries are found under their space, nothing rewritten (the agent kit's `foldPlaces`). */
+  return { version: 1, ...foldPlaces(out, { spaceKeyOf }, (lead, sessions) => ({ ...lead, sessions })) }
 }
 
 /** The kehikko written beside a space's key, as a place holds one: by key, else by row number; none when neither reads. */
@@ -906,12 +870,6 @@ function besideOf(said: { key?: unknown; id?: unknown } | null | undefined): Pla
   if (!said) return null
   if (isKehikkoKey(said.key)) return { key: said.key }
   return typeof said.id === 'number' && Number.isSafeInteger(said.id) ? { id: said.id } : null
-}
-
-/** What is written: the older entries back among the places, as the file had them, and the space's entries. */
-function written(places: Places): Omit<Places, 'filed'> {
-  const { filed, ...rest } = places
-  return filed ? { ...rest, places: { ...filed, ...rest.places } } : rest
 }
 
 /** A kept step as read back (`taskStepSchema`'s shape), or null for anything that is not one. */
