@@ -28,7 +28,7 @@
  *   /exit                  ends
  */
 import { Database } from 'bun:sqlite'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -66,6 +66,8 @@ if (process.env.STANDIN_RUNS) {
   }
   appendFileSync(process.env.STANDIN_RUNS, `${JSON.stringify({ argv, config })}\n`)
 }
+/* Protocol 2.117.0: where each such run was, its working folder and the GIT_CEILING_DIRECTORIES it saw, for a test to read. */
+if (process.env.STANDIN_WHERE) appendFileSync(process.env.STANDIN_WHERE, `${JSON.stringify({ cwd: realpathSync(process.cwd()), ceiling: process.env.GIT_CEILING_DIRECTORIES ?? null })}\n`)
 
 const flag = (name: string, short?: string): string | null => {
   const at = argv.findIndex((one) => one === name || (short !== undefined && one === short))

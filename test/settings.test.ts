@@ -86,7 +86,7 @@ describe('what a session started here is given', () => {
     expect(settingIssue('agent', '--auto')).toContain('one word')
     expect(settingIssue('approvals', 'allow')).not.toBeNull()
     expect(settingIssue('sandbox', 'danger-full-access')).toContain('no setting')
-    expect(settingsOf({ model: 'x y', agent: 'a b', approvals: 'ask', resumeCutOff: 'yes' })).toEqual({ ...DEFAULTS, approvals: 'ask' })
+    expect(settingsOf({ model: 'x"y', agent: 'a b', approvals: 'ask', resumeCutOff: 'yes' })).toEqual({ ...DEFAULTS, approvals: 'ask' })
   })
 })
 
@@ -102,7 +102,7 @@ describe('read and change, round trip', () => {
     expect(readFileSync(file(), 'utf8')).toBe(`${JSON.stringify({ ...DEFAULTS, resumeCutOff: false }, null, 2)}\n`)
     expect(readSettings(project).resumeCutOff).toBe(false)
     expect((await set({ key: 'model', value: 'openai/gpt-5.5' }, TICKET)).outcome).toBe('saved')
-    expect((await set({ key: 'model', value: 'two words' }, TICKET)).outcome).toBe('refused')
+    expect((await set({ key: 'model', value: '--yolo' }, TICKET)).outcome).toBe('refused')
     /* And the page's own route still reads it. */
     const page = await answer('GET', '/api/settings', new URLSearchParams({ projectPath: project }), null, TICKET)
     expect((page!.body as { settings: unknown }).settings).toEqual({ ...DEFAULTS, resumeCutOff: false, model: 'openai/gpt-5.5' })

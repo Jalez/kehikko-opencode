@@ -8,6 +8,10 @@ import type { Duplex } from 'node:stream'
 
 import { WAITING, placeName as kitPlaceName, saidName } from './names.ts'
 import { CLOSED_ORPHANED, ORPHANED, type Top } from 'kehikot-agent-kit/serve/top'
+import { inFolders, resumeFolder, startFolder } from 'kehikot-agent-kit/serve/folder'
+import { liveState } from 'kehikot-agent-kit/serve/live'
+import { activityPlace, needsYouDetail, needsYouQuestion, type Waiting } from 'kehikot-agent-kit/serve/needs-you'
+import { checkFolder } from './runFolder.ts'
 import { PROJECT_ID, projectFile, readProjectFile } from 'kehikot-module-protocol'
 import { PREPARE_SAYS } from 'kehikot-module-protocol'
 import { RESUME_WINDOW_MS, cutOffByRestart, keepsCutOffMark, restartOf, resumeLine } from 'kehikot-module-protocol'
@@ -22,7 +26,7 @@ import { isKehikkoKey, kehikkoOf, placeKey, readPlaceKey, sortedParts, spaceOf, 
 import { readSpace, type SpaceStep } from './spaces.ts'
 import { PERSON_FRAME, cutOffs, cutOffWords, lastPrompt, midTurn, type CutOff } from './cutoff.ts'
 import { LABEL_CHARS, PROGRAM, WORDS, headOf, home, learnSession, learnedSession, recordFile, type Active, type ActiveStatus, type Program, type Running, type State } from './program.ts'
-import { PLACE_TOKEN, assign, attach, born, readsOnly, byToken, follow, homeOf, isDetached, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readSettings, recordedIds, sighted, stayDetached, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
+import { PLACE_TOKEN, recordedFolder, assign, attach, born, readsOnly, byToken, follow, homeOf, isDetached, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readSettings, recordedIds, sighted, stayDetached, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
 import { decisionReply, endReply, type AnswerWay, type Standing } from 'kehikot-agent-kit/serve/told'
 import { readKeptGuards, writeKeptGuards } from './restarted.ts'
 import { removeKit, sessionKit, sweepKits, writeUnguarded } from './skills.ts'
@@ -459,6 +463,11 @@ export type Opening =
       prompt?: string
       /** Protocol 2.126.0: a new conversation that only reads (a task's `prepare`). One recorded so is held to reading whatever this says (`readsOnly`). */
       prepare?: true
+      /**
+       * Protocol 2.117.0: the folder a new conversation runs in (a task's `folder`, the space's worktree), checked by
+       * `startFolder`. Never from a page. A conversation recorded with one is resumed there whatever this says.
+       */
+      folder?: string
       cols: number
       rows: number
     }
@@ -597,6 +606,12 @@ export interface Run {
    * folder (macOS keeps a running process's directory), but under the old name.
    */
   cwd: string
+  /**
+   * The folder it was started in when that is not the project (protocol 2.117.0: a task's worktree, kept in the
+   * record as `folder`); null or absent for the project. Its `cwd` differs from the project for this reason, not a
+   * rename (`runHome`).
+   */
+  folder?: string | null
   /** The project's permanent id: the host's, or read off `.kehikot/project.json` when it started. Null when neither said. */
   projectId: string | null
   /** Ended by a person to be started again where the project is now (`restartIn`): its viewers are told so. */
@@ -636,6 +651,11 @@ export interface Run {
    * person interrupted it (Esc): they were there and stopped it themselves.
    */
   turnEnd: TurnEnd | null
+  /**
+   * What it waits for while it needs the person (the plugin's PermissionRequest and AskUser): the permission and what it
+   * would run on, or the question. Null when OpenCode did not say, and once it moves on (`become`).
+   */
+  waiting?: Waiting | null
   /** The step of a plan a task was started for (`startTask`, protocol 2.117.0): kept in the record once it is recorded, said beside its place. */
   step?: TaskStep
   /** It only reads (protocol 2.126.0): every start and resume is held to it, and the record keeps it once the conversation is recorded. */
@@ -805,9 +825,12 @@ export function sameProject(
 }
 
 /** The sentence for a session whose project's folder was renamed under it: the run's word to its viewers. */
-export function movedWord(run: Pick<Run, 'cwd' | 'projectPath'>): { moved: string | null; cwd: string } {
-  return { moved: run.cwd && run.cwd !== run.projectPath ? run.projectPath : null, cwd: run.cwd }
+export function movedWord(run: Pick<Run, 'cwd' | 'projectPath' | 'folder'>): { moved: string | null; cwd: string } {
+  return { moved: run.cwd && run.cwd !== runHome(run) ? run.projectPath : null, cwd: run.cwd }
 }
+
+/** Where a run belongs: the folder it was started in (a task's worktree), else its project's. */
+export const runHome = (run: Pick<Run, 'projectPath' | 'folder'>): string => run.folder ?? run.projectPath
 
 /**
  * Where a session is running that this module did not start, as a page is
@@ -899,7 +922,7 @@ export interface ActivityRow {
   id: string
   state: 'working' | 'attention' | 'done'
   label: string
-  place?: { epic?: string; parts?: string[]; kehikko?: string }
+  place?: { epic?: string; parts?: string[]; kehikko?: string; space?: string[] }
   since: number
   detail: string
   /** How pressing it is (protocol 1.7.0): absent is `normal`. */
@@ -924,11 +947,10 @@ export interface ActivityRow {
   project: string
 }
 
-/** The protocol's limits (`LIMITS.ACTIVITY_*`, `PLACE_PARTS`), spelled here because the server does not import the client. */
+/** The protocol's limits (`LIMITS.ACTIVITY_*`), spelled here because the server does not import the client. */
 const ACTIVITY_ITEMS = 64
 const ACTIVITY_LABEL = 120
 const ACTIVITY_DETAIL = 200
-const PLACE_PARTS = 16
 
 const ACTIVITY_STATE = { working: 'working', 'needs-you': 'attention', finished: 'done' } as const
 const ACTIVITY_ORDER = { attention: 0, working: 1, done: 2 } as const
@@ -949,12 +971,9 @@ export function activityRows(runs: Iterable<Run>, project: string | null = null,
     /* One project's only, for a follower that asked for one; a page asks for every project's
        and each row says its own (`project`). */
     if (project !== null && !sameProject(run, project)) continue
-    const at = run.at
-    const parts = at?.parts ?? []
-    const place: NonNullable<ActivityRow['place']> = {}
-    if (at?.epic) place.epic = at.epic
-    if (parts.length > 0 && parts.length <= PLACE_PARTS) place.parts = [...parts]
-    if (at?.kehikko && 'key' in at.kehikko) place.kehikko = at.kehikko.key
+    /* Its place, always (the kit's `activityPlace`): the space by its whole path, and the kehikko. */
+    const placed = activityPlace(run.at)
+    const place: NonNullable<ActivityRow['place']> = placed ?? {}
     /* Its subagents' finished research (research.ts): an item each, until the person opens the session. */
     for (const one of run.found ?? []) {
       rows.push({
@@ -993,10 +1012,11 @@ export function activityRows(runs: Iterable<Run>, project: string | null = null,
     /* A question the person has already seen, or a conversation with no turn yet, is no Inbox line. */
     if (run.state === 'needs-you' && !needsYou(run)) continue
     const state = end ? end.state : ACTIVITY_STATE[run.state]
-    const detail = end ? end.detail : run.state === 'needs-you' ? 'waiting for you: a permission or an answer' : 'working'
+    const detail = end ? end.detail : run.state === 'needs-you' ? needsYouDetail(run.waiting, placed) : 'working'
     /* A decision (protocol 2.55.0), answered in this session (2.120.0): only for a conversation with an
        id (`settled`), which a session that has had a turn has. */
-    const question = end && run.settled ? turnQuestion(end, { module: ID, session: run.settled }) : undefined
+    /* A decision (protocol 2.55.0), or what it waits for (the kit's `needsYouQuestion`), answered in this session (2.120.0). */
+    const question = end && run.settled ? turnQuestion(end, { module: ID, session: run.settled }) : !end && run.settled && run.state === 'needs-you' ? (needsYouQuestion(run.waiting, { module: ID, session: run.settled }) ?? undefined) : undefined
     rows.push({
       id: run.settled ?? run.id,
       state,
@@ -1020,11 +1040,8 @@ export function activityRows(runs: Iterable<Run>, project: string | null = null,
     if (one.state === 'needs-you' && (!one.turned || one.seen)) continue
     if (project !== null && one.projectPath !== project) continue
     said.add(one.session)
-    const parts = one.at.parts
-    const place: NonNullable<ActivityRow['place']> = {}
-    if (one.at.epic) place.epic = one.at.epic
-    if (parts.length > 0 && parts.length <= PLACE_PARTS) place.parts = [...parts]
-    if (one.at.kehikko && 'key' in one.at.kehikko) place.kehikko = one.at.kehikko.key
+    const placed = activityPlace(one.at)
+    const place: NonNullable<ActivityRow['place']> = placed ?? {}
     rows.push({
       id: one.session,
       state: ACTIVITY_STATE[one.state],
@@ -1032,7 +1049,7 @@ export function activityRows(runs: Iterable<Run>, project: string | null = null,
       ...(one.state === 'needs-you' ? { group: WAITING } : {}),
       ...(Object.keys(place).length > 0 ? { place } : {}),
       since: one.since,
-      detail: clip(one.state === 'needs-you' ? 'waiting for you: a permission or an answer' : one.state === 'finished' ? 'turn ended' : 'working', ACTIVITY_DETAIL),
+      detail: clip(one.state === 'needs-you' ? needsYouDetail(null, placed) : one.state === 'finished' ? 'turn ended' : 'working', ACTIVITY_DETAIL),
       project: one.projectPath,
     })
   }
@@ -1068,6 +1085,18 @@ export function noticeAsks(end: TurnEnd): string {
 }
 
 /** Whether a conversation has had a turn: heard working or finishing, or recorded by the program, which it is from its first prompt on. */
+/**
+ * What a session waits for, from what the plugin said beside `PermissionRequest` (`tool`, `command`) or `AskUser`
+ * (`question`): a few words each, on one line. Null for any other word, or when it said none of them — the item then
+ * says it can't tell (the kit's `needsYouDetail`).
+ */
+export function waitingOf(event: string, said: { get(name: string): string | null }): Waiting | null {
+  const word = (name: string) => (said.get(name) ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
+  if (event === 'AskUser') return word('question') ? { question: word('question') } : null
+  if (event !== 'PermissionRequest' || !word('tool')) return null
+  return { permission: { tool: word('tool'), command: word('command') || null } }
+}
+
 export const hadTurn = (run: Pick<Run, 'turned' | 'settled'>): boolean => run.turned || run.settled !== null
 
 /**
@@ -1094,11 +1123,8 @@ export function placeEntryFor(places: Places, id: string): PlaceEntry | null {
 /** A place as an Inbox line carries it (`ActivityRow['place']`). */
 function rowPlace(entry: PlaceEntry | null): ActivityRow['place'] | undefined {
   if (!entry) return undefined
-  const place: NonNullable<ActivityRow['place']> = {}
-  if (entry.epic) place.epic = entry.epic
-  if (entry.parts.length > 0 && entry.parts.length <= PLACE_PARTS) place.parts = [...entry.parts]
-  if (entry.kehikko?.key) place.kehikko = entry.kehikko.key
-  return Object.keys(place).length > 0 ? place : undefined
+  /* Only the key of its kehikko is carried. */
+  return activityPlace({ ...entry, kehikko: entry.kehikko?.key ? { key: entry.kehikko.key } : null }) ?? undefined
 }
 
 /**
@@ -1399,7 +1425,8 @@ export class Runs {
   }
 
   constructor(private readonly options: RunsOptions) {
-    this.program = options.program ?? PROGRAM
+    /* Every conversation is asked of its program in the folder it ran in (the kit's `inFolders`), the project for one with none. */
+    this.program = inFolders(options.program ?? PROGRAM, (projectPath, id) => this.folderFor(projectPath, id))
     this.grace = options.grace ?? UNTOUCHED_GRACE
     this.quiet = options.quiet ?? QUIET_REST
     this.stale = options.stale ?? STALE_WORK
@@ -2248,7 +2275,18 @@ export class Runs {
    * (README, "A task's first prompt"), so there the person sends it. One that ends first takes the brief
    * with it. An OpenCode without this module's plugin names nothing, and its task is a failure that says so.
    */
-  async startTask(projectPath: string, place: NamedPlace, brief: string, title: string, given?: string, step?: TaskStep, prepare = false): Promise<{ ok: true; session: string } | { ok: false; why: string }> {
+  /**
+   * The folder a conversation runs in when it is not its project (the kit's `inFolders`): its live run's, else the one
+   * its record kept at birth (`folder`), else null — the project, as for every conversation recorded before.
+   */
+  folderFor(projectPath: string, id: string): string | null {
+    for (const run of this.runs.values()) {
+      if (run.what === 'session' && (run.settled === id || run.id === id) && run.folder) return run.folder
+    }
+    return recordedFolder(projectPath, id)
+  }
+
+  async startTask(projectPath: string, place: NamedPlace, brief: string, title: string, given?: string, step?: TaskStep, prepare = false, folder?: string | null): Promise<{ ok: true; session: string } | { ok: false; why: string }> {
     const root = projectRoot(projectPath)
     if (!root.ok) return { ok: false, why: root.error }
     this.know(root.value)
@@ -2264,6 +2302,7 @@ export class Runs {
       /* One that only reads is told so first (protocol 2.126.0); its permissions are what hold it. */
       prompt: ((said) => (said.trimStart().startsWith('-') ? `Task: ${said}` : said))(prepare ? `${PREPARE_SAYS.brief}\n\n${brief}` : brief),
       ...(prepare ? { prepare: true as const } : {}),
+      ...(folder ? { folder } : {}),
       cols: 120,
       rows: 40,
     })
@@ -2760,7 +2799,7 @@ export class Runs {
   restartIn(id: string, why: 'moved' | 'doors' = 'moved'): true | string {
     const run = this.find(id)
     if (!run) return 'That session is not running.'
-    if (why === 'moved' && run.cwd === run.projectPath) return 'That session already runs in its project’s folder.'
+    if (why === 'moved' && run.cwd === runHome(run)) return 'That session already runs in its project’s folder.'
     if (run.state === 'working') return 'It is working. Restart it when it is idle.'
     run.restarting = true
     this.log(`opencode: ${run.settled ?? run.id} is ended by a person to be resumed ${why === 'doors' ? 'with the doors of its kehikko now' : `in ${run.projectPath}`}`)
@@ -2902,6 +2941,14 @@ export class Runs {
       }
     }
 
+    /* Where it runs (protocol 2.117.0, the kit's `serve/folder`): a new one in the folder it was sent, a recorded one in
+       the folder it was started in, checked again — or nothing runs at all, and the person is told why. */
+    const where = settled ? resumeFolder(projectPath, this.folderFor(projectPath, settled), checkFolder(projectPath)) : startFolder(projectPath, asked.folder, checkFolder(projectPath))
+    if (!where.ok) {
+      this.log(`opencode: ${settled ?? 'a new conversation'} was not run — ${where.why}`)
+      return { code: CLOSED.refused, why: where.why }
+    }
+
     const able = await this.program.supports(found.file)
     /* Protocol 2.126.0: a conversation that only reads is held to it on every start and resume, or not run at all. */
     const prepare = asked.prepare === true || readsOnly(projectPath, settled) || (!!settled && this.readOnlyIds.has(settled))
@@ -2977,11 +3024,13 @@ export class Runs {
     try {
       screen = await this.options.screen(asked.cols, asked.rows)
       pty = await this.options.spawn(found.file, args, {
-        cwd: projectPath,
+        cwd: where.cwd,
         cols: asked.cols,
         rows: asked.rows,
         env: {
           ...this.program.environment(),
+          /* Git kept in the folder it runs in (`serve/folder`): nothing for one in the project. */
+          ...where.env,
           TERM,
           /* Everything this session is given for its one process: OpenCode reads this folder after
              the person's own configuration, and nothing of theirs is written. */
@@ -3006,7 +3055,8 @@ export class Runs {
       id,
       settled,
       projectPath,
-      cwd: projectPath,
+      cwd: where.cwd,
+      folder: where.folder,
       projectId,
       restarting: false,
       place: asked.place,
@@ -3157,7 +3207,7 @@ export class Runs {
     if (run.place) {
       /* Started here: it belongs here from its first moment, with its token. */
       if (this.taskIds.has(run.id)) this.taskIds.add(run.settled)
-      const written = born(run.projectPath, run.place, run.settled, run.token, { label, lastActive: known?.lastActive, ...(run.step ? { step: run.step } : {}), ...(run.prepare ? { prepare: true } : {}) })
+      const written = born(run.projectPath, run.place, run.settled, run.token, { label, lastActive: known?.lastActive, ...(run.step ? { step: run.step } : {}), ...(run.prepare ? { prepare: true } : {}), folder: run.folder ?? null })
       if (!written.ok) this.log(`opencode: ${written.error}`)
       run.place = null
       if (run.state) this.markWorking(run.projectPath, run.settled, run.state, !run.joined)
@@ -3300,10 +3350,7 @@ export class Runs {
       const told = { kind: kind as TurnKind, label: words }
       const end = turnEnd({ told, waking: 0 })
       const at = hit.home ? placeAt(read.value, hit.home) : null
-      const place: NonNullable<ActivityRow['place']> = {}
-      if (at?.epic) place.epic = at.epic
-      if (at && at.parts.length > 0 && at.parts.length <= PLACE_PARTS) place.parts = [...at.parts]
-      if (at?.kehikko && 'key' in at.kehikko) place.kehikko = at.kehikko.key
+      const place: NonNullable<ActivityRow['place']> = activityPlace(at) ?? {}
       const entry = read.value.sessions[hit.id]
       const question = turnQuestion(end, { module: ID, session: hit.id })
       /* A decision is its own item (`:decision`), kept in the record through the turns that follow until the
@@ -3476,7 +3523,7 @@ export class Runs {
    * the caller answers every such thing the same way, so that what is running
    * cannot be learned by asking.
    */
-  heard(session: string, secret: string | null, event: string, thread: string | null = null, agent: { id: string; type: string | null; task?: string | null } | null = null, usage: Reported | null = null): boolean {
+  heard(session: string, secret: string | null, event: string, thread: string | null = null, agent: { id: string; type: string | null; task?: string | null } | null = null, usage: Reported | null = null, waiting: Waiting | null = null): boolean {
     const run = this.runs.get(session)
     if (!run || run.what !== 'session' || run.ended || !run.secret || !sameTicket(secret, run.secret)) return false
     if (!WORDS.includes(event)) return true
@@ -3542,6 +3589,8 @@ export class Runs {
        conversation at its prompt before any turn (OpenCode says nothing then: a session is idle by
        being absent from its status list). Said as it changed, so taken at once. */
     if (Object.hasOwn(WHERE, event) && (!thread || thread === run.settled || !run.settled)) this.where(run, WHERE[event]!, 0)
+    /* An approval or its question tool on screen: what it waits for, in OpenCode's words (`waitingOf`). */
+    if (event === 'PermissionRequest' || event === 'AskUser') run.waiting = waiting
     const state = this.program.signal(event)
     if (state) this.become(run, state)
     return true
@@ -3592,15 +3641,20 @@ export class Runs {
 
   private become(run: Run, state: State | null): void {
     if (run.state === state) return
-    /* A conversation with no turn yet is at an empty prompt: it has asked nothing (`needsYou`). */
-    if (state === 'needs-you' && !hadTurn(run)) {
+    /* The kit's one live state (`liveState`): a conversation with no turn yet is at an empty prompt and has asked
+       nothing; working or finishing is a turn; seen is on screen now, or a question looked at before. Null is a run
+       that stopped. */
+    const live = state === null ? null : liveState(run.state, { said: state, turned: hadTurn(run), looking: run.looking.size > 0, looked: state === 'needs-you' && this.lookedAt(run.projectPath, run.settled) })
+    if (state !== null && !live) {
       this.log(`opencode: ${run.settled ?? run.id} said it is waiting before its first turn — not taken as needing anyone`)
       return
     }
     run.state = state
     run.stateSince = this.entered(run.projectPath, run.settled ?? run.id, state)
-    if (state === 'working' || state === 'finished') run.turned = true
-    run.seen = run.looking.size > 0 || (state === 'needs-you' && this.lookedAt(run.projectPath, run.settled))
+    if (live) run.turned = live.turned
+    run.seen = live ? live.seen : run.looking.size > 0
+    /* What it waits for is the question's own: gone when it moves on (`waitingOf`). */
+    if (state !== 'needs-you') run.waiting = null
     if (state === 'finished' && run.secret !== null) run.idleAt = Math.max(run.idleAt, run.stateSince)
     this.markWorking(run.projectPath, run.settled, state, !run.joined, run.background || 0)
     /* Seen because somebody has it on screen as it comes to wait: written, so that it stays seen. */

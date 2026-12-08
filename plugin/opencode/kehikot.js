@@ -294,6 +294,11 @@ export const KehikotPlugin = async (input, options = {}) => {
     })
   }
 
+  /** A few words of a string the program said, on one line; nothing for anything else. */
+  const words = (value) => (typeof value === 'string' && value.trim() ? value.replace(/\s+/g, ' ').trim().slice(0, 200) : undefined)
+  /** A list of strings as one line, or a string as it is. */
+  const listed = (value) => (Array.isArray(value) ? value.filter((one) => typeof one === 'string').join(' ') || undefined : value)
+
   const say = async (session, word, more = {}) => {
     if (!SESSION.test(session)) return
     if (word !== 'Usage') {
@@ -367,9 +372,12 @@ export const KehikotPlugin = async (input, options = {}) => {
         }
         case 'permission.asked':
         case 'permission.updated':
-          return say(topOf(p.sessionID ?? ''), 'PermissionRequest')
+          /* What it asks to be allowed, a few words each (the module keeps them, `waitingOf`): the permission
+             (`permission`, `type` on older copies) and what it would run on (`patterns`, `pattern`, or its title). */
+          return say(topOf(p.sessionID ?? ''), 'PermissionRequest', { tool: words(p.permission ?? p.type), command: words(listed(p.patterns ?? p.pattern) ?? p.title) })
         case 'question.asked':
-          return say(topOf(p.sessionID ?? ''), 'AskUser')
+          /* Its question tool: the first question, in its words. */
+          return say(topOf(p.sessionID ?? ''), 'AskUser', { question: words(Array.isArray(p.questions) ? p.questions[0]?.question : undefined) })
         case 'permission.replied':
         case 'question.replied':
         case 'question.rejected':
