@@ -17,7 +17,9 @@ import {
 } from 'kehikot-module-protocol'
 import { acceptTask, vouchHost, type Before, type VouchHostOptions } from 'kehikot-module-protocol/serve'
 
+import { startFolder } from 'kehikot-agent-kit/serve/folder'
 import { freshToken } from './doorConfig.ts'
+import { checkFolder } from './runFolder.ts'
 import { ID } from './manifest.ts'
 import { placeKey } from './place.ts'
 import type { Program } from './program.ts'
@@ -84,7 +86,7 @@ export interface AdoptNeeds {
   /** The record changed under a project: the page and the lists are told (`Runs.told`). */
   told(projectPath: string, assigned?: { key: string; session: string }): void
   /** Start a new conversation fed a brief (`Runs.startTask`), its run under `id` when given (what `start` answered). */
-  start(projectPath: string, place: NamedPlace, brief: string, title: string, id?: string, step?: TaskStep, prepare?: boolean): Promise<{ ok: true; session: string } | { ok: false; why: string }>
+  start(projectPath: string, place: NamedPlace, brief: string, title: string, id?: string, step?: TaskStep, prepare?: boolean, folder?: string | null): Promise<{ ok: true; session: string } | { ok: false; why: string }>
   /** Stop a task started here (`Runs.stopTask`): by the id `start` answered, or the conversation's. */
   stop(session: string): AgentTaskStopResult
   /** Where `tasks.report` goes, for a test (the host this module was started by, otherwise). */
@@ -247,15 +249,18 @@ export async function bring(asked: { project: string; session: string; to: Conve
  * boots and is waited for until it has taken the brief (`TASK_WAIT`), far longer than the host waits: the person was told OpenCode did not answer while the conversation started anyway.
  * What it came to goes to the host as `tasks.report`, which says a failure in the person's Inbox.
  */
-export async function start(asked: { project: string; brief: string; place: ConversationPlace | null; title: string; step?: TaskStep; prepare?: true }, needs: AdoptNeeds): Promise<AgentTaskStartResult> {
+export async function start(asked: { project: string; brief: string; place: ConversationPlace | null; title: string; step?: TaskStep; prepare?: true; folder?: string }, needs: AdoptNeeds): Promise<AgentTaskStartResult> {
   const root = projectRoot(asked.project)
   if (!root.ok) return { outcome: 'declined', session: null, why: root.error.slice(0, REASON_CHARS), pending: false }
   if (!needs.program.find().file) return { outcome: 'declined', session: null, why: `${needs.program.name} is not installed on this computer.`, pending: false }
+  /* Protocol 2.117.0: in the folder it was sent (the space's worktree), or declined in the check's words; never run elsewhere instead. */
+  const where = startFolder(root.value, asked.folder, checkFolder(root.value))
+  if (!where.ok) return { outcome: 'declined', session: null, why: where.why.slice(0, REASON_CHARS), pending: false }
   const id = needs.program.newId?.() ?? crypto.randomUUID()
   return acceptTask(
     id,
     async () => {
-      const started = await needs.start(root.value, namedPlace(asked.place), asked.brief, asked.title, id, asked.step, asked.prepare === true)
+      const started = await needs.start(root.value, namedPlace(asked.place), asked.brief, asked.title, id, asked.step, asked.prepare === true, where.folder)
       return started.ok ? { ok: true, conversation: started.session } : { ok: false, why: started.why.slice(0, LIMITS.REASON) }
     },
     { module: ID, ...needs.report, log: needs.report?.log ?? ((line) => console.log(`opencode: ${line}`)) },

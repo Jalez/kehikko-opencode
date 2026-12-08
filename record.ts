@@ -8,6 +8,7 @@ import { DEFAULTS, settingsOf, type Settings } from './settings.ts'
 export type { Settings } from './settings.ts'
 import { ID } from './manifest.ts'
 import type { SpaceStep } from './spaces.ts'
+import { folderOf } from 'kehikot-agent-kit/serve/folder'
 import { foldPlaces, writtenPlaces } from 'kehikot-agent-kit/record/places'
 import { restartOf } from 'kehikot-agent-kit/record/restart'
 
@@ -240,6 +241,12 @@ export interface SessionEntry {
   turned?: true
   /** It only reads (`agent.tasks`' `start { prepare: true }`, protocol 2.126.0): every start and resume of it is held to reading. Never taken away. */
   prepare?: true
+  /**
+   * The folder it was started in (protocol 2.117.0, `agent.tasks`'s `start { folder }`): the space's worktree, by its
+   * real path. Every lookup and every resume of it is in this folder (the kit's `serve/folder`); absent, the project's.
+   * Written once, when it is born.
+   */
+  folder?: string
 }
 
 /** A question as it is kept: when it was asked, its whole text and its choices. */
@@ -393,6 +400,8 @@ export function follow(projectPath: string | null | undefined, from: string, to:
     if (was?.step && !now.step) now.step = was.step
     /* A copy of a conversation that only read still only reads (protocol 2.126.0). */
     if (was?.prepare) now.prepare = true
+    /* It goes on in the folder it ran in. */
+    if (was?.folder && !now.folder) now.folder = was.folder
     /* Its question too: asked by the conversation, not by the step behind it. */
     if (was?.decision) {
       now.decision ??= was.decision
@@ -513,7 +522,7 @@ export function born(
   place: NamedPlace,
   id: string,
   token: string | null,
-  about: { label?: string; lastActive?: number; step?: { module: string; epic: string; id: string }; prepare?: boolean } = {},
+  about: { label?: string; lastActive?: number; step?: { module: string; epic: string; id: string }; prepare?: boolean; folder?: string | null } = {},
   now = Date.now(),
 ): Result<Places> {
   return change(projectPath, (places) => {
@@ -522,6 +531,8 @@ export function born(
     if (token && PLACE_TOKEN.test(token)) entry.token = token
     if (about.step) entry.step = { module: about.step.module, epic: about.step.epic, id: about.step.id }
     if (about.prepare) entry.prepare = true
+    const folder = folderOf({ folder: about.folder }).folder
+    if (folder) entry.folder = folder
     /* A disconnected one opened again at a place is not started there: it stays disconnected. */
     if (isDetached(places, id)) return
     listAt(places, place, id)
@@ -668,6 +679,7 @@ function describe(places: Places, id: string, about: { label?: string; lastActiv
     ...(was?.decision ? { decision: was.decision } : {}),
     ...(was?.step ? { step: was.step } : {}),
     ...(was?.prepare ? { prepare: true as const } : {}),
+    ...(was?.folder ? { folder: was.folder } : {}),
     ...restartOf(was),
   }
 }
@@ -830,6 +842,7 @@ function tidy(raw: unknown): Places {
         decision?: { at?: unknown; text?: unknown; choices?: unknown }
         step?: unknown
         prepare?: unknown
+        folder?: unknown
         turned?: unknown
         resumeLine?: unknown
       }
@@ -857,6 +870,7 @@ function tidy(raw: unknown): Places {
         ...(decision ? { decision } : {}),
         ...(stepOf(entry.step) ? { step: stepOf(entry.step)! } : {}),
         ...(entry.prepare === true ? { prepare: true as const } : {}),
+        ...folderOf(entry),
         ...restartOf(entry),
       }
     }
@@ -960,4 +974,14 @@ export function readsOnly(projectPath: string, id: string | null | undefined): b
   if (!id) return false
   const read = readPlaces(projectPath)
   return read.ok && Object.hasOwn(read.value.sessions, id) && read.value.sessions[id]!.prepare === true
+}
+
+/**
+ * The folder a recorded conversation was started in (`folder`, the kit's `folderOf`), or null: one started in the
+ * project, or before a module took a folder. What the kit's `inFolders` asks of each conversation.
+ */
+export function recordedFolder(projectPath: string | null | undefined, id: string): string | null {
+  const read = readPlaces(projectPath)
+  if (!read.ok || !Object.hasOwn(read.value.sessions, id)) return null
+  return read.value.sessions[id]!.folder ?? null
 }

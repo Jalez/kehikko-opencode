@@ -193,7 +193,8 @@ export const MANIFEST: Manifest = manifestSchema.parse({
       start: '/api/tasks/start',
       view: '/app?session={session}',
       stop: '/api/tasks/stop',
-      takes: ['prepare'],
+      /* `folder` (protocol 2.117.0): a task runs in the space's worktree it was sent, and is resumed there (the kit's `serve/folder`). */
+      takes: ['folder', 'prepare'],
       reads: 'OpenCode runs the plan agent with editing and every shell command denied in its own session configuration, for its subagents too, on every start and resume; its Kehikot doors list it only tools that read.',
     },
     /* Messaging is the host's (protocol 2.96.0); this module delivers to its conversations and places an outside one (`/kehikot-here`). */

@@ -70,10 +70,27 @@ function heldToReading(ran: Ran): boolean {
   return at >= 0 && ran.argv[at + 1] === 'plan' && ran.argv.filter((one) => one === '--agent').length === 1 && denies(ran.config?.permission) && ['plan', 'build', 'general'].every((name) => denies(ran.config?.agent?.[name]?.permission))
 }
 
+/** Where each of those runs was (protocol 2.117.0): its working folder and the GIT_CEILING_DIRECTORIES it saw. */
+const WHERE = join(dir(), 'where')
+const ran = () => (existsSync(WHERE) ? readFileSync(WHERE, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { cwd: string; ceiling: string | null }) : [])
+
+/** git in the test project only: no config of the person's, a test's own name. */
+const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.invalid', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.invalid' }
+function git(cwd: string, ...args: string[]): void {
+  const done = Bun.spawnSync(['git', ...args], { cwd, env: GIT_ENV })
+  if (done.exitCode !== 0) throw new Error(`git ${args.join(' ')}: ${done.stderr.toString()}`)
+}
+
+/** The run of each conversation resumed here, as it was when last running. */
+const lastRun = new Map<string, ReturnType<ReturnType<typeof theRuns>['find']> & object>()
+
 /** Run the program again for a conversation this module started: its run ended first, as when the person closes and opens it. */
 async function resumed(conversation: string): Promise<{ ok: true } | { ok: false; why: string }> {
   const live = theRuns()
-  const run = live.find(conversation)
+  /* Kept from the first ask: asked again once its run is gone, as the person's page still knows it. */
+  const found = live.find(conversation)
+  if (found && !found.ended) lastRun.set(conversation, found)
+  const run = lastRun.get(conversation)
   if (!run) return { ok: false, why: 'This module runs no such conversation.' }
   const { projectPath } = run
   const place = run.at ?? run.place ?? { epic: null, parts: [], kehikko: null }
@@ -90,9 +107,10 @@ function standIn(behaviour: { bootMs: number; fails?: boolean }): () => void {
     copyFileSync(join(import.meta.dir, 'stand-in', name), join(bin, name))
     chmodSync(join(bin, name), 0o755)
   }
-  const had = { PATH: process.env.PATH, STANDIN_BOOT_MS: process.env.STANDIN_BOOT_MS, STANDIN_BOOT_FAILS: process.env.STANDIN_BOOT_FAILS, STANDIN_RUNS: process.env.STANDIN_RUNS }
+  const had = { PATH: process.env.PATH, STANDIN_BOOT_MS: process.env.STANDIN_BOOT_MS, STANDIN_BOOT_FAILS: process.env.STANDIN_BOOT_FAILS, STANDIN_RUNS: process.env.STANDIN_RUNS, STANDIN_WHERE: process.env.STANDIN_WHERE }
   process.env.PATH = `${bin}${delimiter}${process.env.PATH ?? ''}`
   process.env.STANDIN_RUNS = RUNS
+  process.env.STANDIN_WHERE = WHERE
   process.env.STANDIN_BOOT_MS = String(behaviour.bootMs)
   if (behaviour.fails) process.env.STANDIN_BOOT_FAILS = '1'
   else delete process.env.STANDIN_BOOT_FAILS
@@ -120,6 +138,10 @@ const WRITING = { epic: 'thesis', parts: [], kehikko: { key: 'k1a2b3c4' }, kehik
 
 test('meets the agent-module conformance', async () => {
   const project = dir()
+  /* A repository, for the worktrees a task is sent to (protocol 2.117.0). */
+  git(project, 'init', '-q', '-b', 'main')
+  git(project, 'commit', '-q', '--allow-empty', '-m', 'start')
+  let worktrees = 0
   const running: Active[] = [{ session: OUTSIDE, kind: 'interactive', called: 'interactive', handle: null, pid: 4242, cwd: project, startedAt: 1, name: '' }]
   const program: Program = {
     ...PROGRAM,
@@ -165,6 +187,24 @@ test('meets the agent-module conformance', async () => {
       program: async (behaviour) => standIn(behaviour),
       /* Protocol 2.126.0: a conversation that only reads is run held to reading by the program's own setting, started or resumed. */
       prepare: { held: () => runLines().map(heldToReading), resume: resumed },
+      /* Protocol 2.117.0: run in the worktree it is sent, with git kept there, started and resumed. */
+      folder: {
+        worktree: async (where) => {
+          worktrees += 1
+          const branch = `space-${worktrees}`
+          const folder = where === 'inside' ? join(project, `wt-${worktrees}`) : join(dir(), `wt-${worktrees}`)
+          git(project, 'worktree', 'add', '-q', '-b', branch, folder)
+          const real = realpathSync(folder)
+          /* Asked more than once (and after the folder is put back empty): its files go, and git forgets it. */
+          const remove = () => {
+            rmSync(real, { recursive: true, force: true })
+            git(project, 'worktree', 'prune')
+          }
+          return { folder: real, branch, remove }
+        },
+        ran,
+        resume: resumed,
+      },
     },
   })
 }, 60_000)
