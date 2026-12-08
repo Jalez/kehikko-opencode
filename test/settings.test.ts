@@ -80,10 +80,10 @@ describe('what a session started here is given', () => {
     expect(sessionFlags({ ...DEFAULTS, model: 'anthropic/claude-sonnet-5-5', agent: 'plan', approvals: 'ask' })).toEqual(['--model', 'anthropic/claude-sonnet-5-5', '--agent', 'plan'])
   })
 
-  test('a model is one name by the kit’s one rule (no quote, no leading dash), and a value a file holds that is not one is the default', () => {
+  test('a model that is not one word is not a model, and a value a file holds that is not one is the default', () => {
     expect(settingIssue('model', 'gpt 5" --yolo')).toContain('provider/model')
     expect(settingIssue('model', 'gpt-5.5')).toContain('provider/model')
-    expect(settingIssue('agent', '--auto')).toContain('one name')
+    expect(settingIssue('agent', '--auto')).toContain('one word')
     expect(settingIssue('approvals', 'allow')).not.toBeNull()
     expect(settingIssue('sandbox', 'danger-full-access')).toContain('no setting')
     expect(settingsOf({ model: 'x"y', agent: 'a b', approvals: 'ask', resumeCutOff: 'yes' })).toEqual({ ...DEFAULTS, approvals: 'ask' })
