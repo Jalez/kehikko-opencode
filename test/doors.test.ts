@@ -162,32 +162,25 @@ describe('what a place holds', () => {
     expect((await answer('POST', '/api/detach', none, { projectPath: project, key: placeKey(METHODS), session: 'nope' }, TICKET))?.status).toBe(400)
   })
 
-  test('bringing an older file across to a kehikko’s key is a door of its own, ticketed, and the read never does it', async () => {
+  test('bringing an older file across to a kehikko’s key is a door of its own, ticketed, and has nothing left to do: a place is its space’s (protocol 2.133.0)', async () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'kehikko-opencode-rekey-')))
     try {
       attach(dir, { epic: 'thesis', parts: [], kehikko: { id: 3 }, kehikkoName: 'writing' }, A)
-      const old = 'epic=thesis;parts=-;kehikko=3'
-      const keyed = 'epic=thesis;parts=-;kehikko=key:4072c9e5'
+      const space = 'epic=thesis;parts=-;kehikko=-'
       const file = join(dir, '.kehikot', 'opencode', 'places.json')
+      /* The first read of a project begins this module's look at what a restart cut off there (`recover`): let finish first. */
+      await listing(dir, space, runs)
+      await runs.recovered(dir)
       const before = readFileSync(file, 'utf8')
-
-      /* Reading the keyed place finds nothing, and moves nothing. */
-      expect(((await listing(dir, keyed, runs)) as Listing).sessions).toEqual([])
-      expect(readFileSync(file, 'utf8')).toBe(before)
 
       const body = { projectPath: dir, kehikko: { key: '4072c9e5', name: 'writing', id: 28 } }
       expect((await answer('POST', '/api/rekey', none, body, null))?.status).toBe(403)
       expect((await answer('POST', '/api/rekey', none, { projectPath: dir, kehikko: { key: 'Not A Key', name: 'writing' } }, TICKET))?.status).toBe(400)
       expect((await answer('POST', '/api/rekey', none, { projectPath: dir }, TICKET))?.status).toBe(400)
-      expect(readFileSync(file, 'utf8')).toBe(before)
-
-      expect((await answer('POST', '/api/rekey', none, body, TICKET))?.body).toEqual({ ok: true, moved: 1 })
-      const read = readPlaces(dir)
-      expect(read.ok && Object.keys(read.value.places)).toEqual([keyed])
-      expect(read.ok && read.value.places[keyed]).toEqual({ epic: 'thesis', parts: [], kehikko: { key: '4072c9e5', id: 28, name: 'writing' }, sessions: [A], current: A })
-      expect(read.ok && Object.hasOwn(read.value.places, old)).toBe(false)
-      /* Asked again, there is nothing left to do. */
       expect((await answer('POST', '/api/rekey', none, body, TICKET))?.body).toEqual({ ok: true, moved: 0 })
+      expect(readFileSync(file, 'utf8')).toBe(before)
+      /* The place under another kehikko is the same space's, with the same conversation. */
+      expect(((await listing(dir, space, runs)) as Listing).sessions.map((one) => one.id)).toEqual([A])
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -245,7 +238,7 @@ describe('the MCP door', () => {
     const called = await rpc('tools/call', { name: 'sessions', arguments: { projectPath: project } })
     expect(called.result?.isError).toBeUndefined()
     const places = JSON.parse(called.result?.content?.[0]?.text ?? '[]') as { place: string; sessions: { id: string; firstPrompt: string }[] }[]
-    const whole = places.find((one) => one.place === 'epic=thesis;parts=-;kehikko=3')
+    const whole = places.find((one) => one.place === 'epic=thesis;parts=-;kehikko=-')
     expect(whole?.sessions).toMatchObject([{ id: B, firstPrompt: 'draft the results', running: false }])
 
     const other = await rpc('tools/call', { name: 'sessions', arguments: { projectPath: project, epic: 'another' } })
@@ -258,7 +251,7 @@ describe('the MCP door', () => {
     expect(await asked({ space: ['thesis', 'results'] })).toBe(await asked({ epic: 'thesis' }))
     expect(await asked({ space: 'another', epic: 'thesis' })).toContain('No session is recorded for the space "another"')
     const place = await asked({ place: { space: ['thesis', 'results'], kehikko: 3 } })
-    expect(place).toContain('epic=thesis;parts=results;kehikko=3')
+    expect(place).toContain('epic=thesis;parts=results;kehikko=-')
   })
 
   test('refuses in words an agent can read: no project, and a tool that is not here', async () => {
@@ -489,7 +482,7 @@ describe('what the list says about sessions running elsewhere, and a place with 
     const told = await text({ place: { epic: 'thesis', parts: ['methods'], kehikko: '4072c9e5' } })
     expect(told?.isError).toBeUndefined()
     const said = told?.content?.[0]?.text ?? ''
-    expect(said).toContain('This place (epic=thesis;parts=methods;kehikko=key:4072c9e5) has no conversation connected.')
+    expect(said).toContain('This place (epic=thesis;parts=methods;kehikko=-) has no conversation connected.')
     expect(said).toContain('starts a new OpenCode conversation')
     expect(said).toContain('/kehikot-here')
     expect(said).toContain('Nothing is offered from the project’s other sessions.')
@@ -503,7 +496,7 @@ describe('what the list says about sessions running elsewhere, and a place with 
       held[HELD] = runs
       try {
         const told = (await rpc('tools/call', { name: 'sessions', arguments: { projectPath: empty, place: { epic: 'thesis', parts: [], kehikko: '4072c9e5' } } })).result
-        expect(told?.content?.[0]?.text).toStartWith('This place (epic=thesis;parts=-;kehikko=key:4072c9e5) has no conversation connected. Opening the module here — at any size, behind its tile too — starts a new OpenCode conversation')
+        expect(told?.content?.[0]?.text).toStartWith('This place (epic=thesis;parts=-;kehikko=-) has no conversation connected. Opening the module here — at any size, behind its tile too — starts a new OpenCode conversation')
         /* Filed there by itself: the command is only for a conversation started elsewhere. */
         expect(told?.content?.[0]?.text).toContain('filed under this place as its own by itself once its person first says something in it: nobody types /kehikot-here for it')
       } finally {
@@ -541,7 +534,7 @@ describe('what the list says about sessions running elsewhere, and a place with 
     for (const not of ['thesis', { epic: 'Not A Slug' }, { epic: 'thesis', parts: 'methods' }, { epic: 'thesis', kehikko: 'Not A Key' }, { epic: 'thesis', kehikko: {} }]) {
       expect((await text({ place: not }))?.isError).toBe(true)
     }
-    /* A host with no keys names the kehikko by its row number. */
-    expect((await text({ place: { epic: 'thesis', parts: [], kehikko: 3 } }))?.content?.[0]?.text).toContain('epic=thesis;parts=-;kehikko=3')
+    /* A host with no keys names the kehikko by its row number; the place is the space's either way. */
+    expect((await text({ place: { epic: 'thesis', parts: [], kehikko: 3 } }))?.content?.[0]?.text).toContain('epic=thesis;parts=-;kehikko=-')
   })
 })

@@ -75,7 +75,7 @@ describe('the place the canvas is about', () => {
     kehikko: { id: 3, name: 'writing' },
   }
 
-  test('is the project, the epic, the picked parts as a set, and the kehikko by its id', () => {
+  test('is the project, the epic, the picked parts as a set, and the kehikko by its id beside a key that is the space’s', () => {
     expect(standing(host)).toEqual({
       projectPath: '/p/thesis',
       epic: 'thesis',
@@ -84,7 +84,7 @@ describe('the place the canvas is about', () => {
       kehikkoName: 'writing',
       partNames: {},
       kehikkoId: 3,
-      key: 'epic=thesis;parts=methods+results;kehikko=3',
+      key: 'epic=thesis;parts=methods+results;kehikko=-',
     })
   })
 
@@ -98,21 +98,23 @@ describe('the place the canvas is about', () => {
       kehikkoName: 'writing',
       partNames: {},
       kehikkoId: 3,
-      key: 'epic=thesis;parts=methods+results;kehikko=key:4072c9e5',
+      key: 'epic=thesis;parts=methods+results;kehikko=-',
     })
     /* Removed from the host and added again: 3, then 28. The same place. */
     const again = standing({ ...host, kehikko: { id: 28, name: 'writing', key: '4072c9e5' } })!
     expect(again.key).toBe(standing(keyed)!.key)
     expect(again.kehikkoId).toBe(28)
-    /* Another key is another kehikko, whatever its number. */
-    expect(standing({ ...host, kehikko: { id: 3, name: 'writing', key: 'review-2' } })!.key).not.toBe(again.key)
+    /* Another kehikko in the same space is the same place (protocol 2.133.0): a swap keeps the conversation. */
+    expect(standing({ ...host, kehikko: { id: 3, name: 'writing', key: 'review-2' } })!.key).toBe(again.key)
   })
 
-  test('a key that is all digits is still a key, and never the place a row number names', () => {
+  test('a key that is all digits is still a key, and never the row number; the place is the space’s either way', () => {
     const keyed = standing({ ...host, kehikko: { id: 9, name: 'writing', key: '12345678' } })!
     const numbered = standing({ ...host, kehikko: { id: 12345678, name: 'writing' } })!
-    expect(keyed.key).toBe('epic=thesis;parts=methods+results;kehikko=key:12345678')
-    expect(numbered.key).toBe('epic=thesis;parts=methods+results;kehikko=12345678')
+    expect(keyed.kehikko).toEqual({ key: '12345678' })
+    expect(numbered.kehikko).toEqual({ id: 12345678 })
+    expect(keyed.key).toBe('epic=thesis;parts=methods+results;kehikko=-')
+    expect(numbered.key).toBe(keyed.key)
   })
 
   test('a host that sends no key — an older one — is still a place, by the row number', () => {
@@ -121,11 +123,11 @@ describe('the place the canvas is about', () => {
     expect(standing({ ...host, kehikko: { id: 3, name: 'writing', key: 'Not A Key' } })!.key).toBe(standing(host)!.key)
   })
 
-  test('moves when the epic, the picked parts or the kehikko does, and not when a name does', () => {
+  test('moves when the epic or the picked parts do, and not when the kehikko or a name does', () => {
     const here = standing(host)!.key
     expect(standing({ ...host, epic: 'other' })!.key).not.toBe(here)
     expect(standing({ ...host, parts: [{ id: 'methods', picked: true }] })!.key).not.toBe(here)
-    expect(standing({ ...host, kehikko: { id: 4, name: 'writing' } })!.key).not.toBe(here)
+    expect(standing({ ...host, kehikko: { id: 4, name: 'writing' } })!.key).toBe(here)
     expect(standing({ ...host, kehikko: { id: 3, name: 'renamed' } })!.key).toBe(here)
     /* The same place in another project is another place. */
     expect(placeId(standing({ ...host, projectPath: '/p/other' })!)).not.toBe(placeId(standing(host)!))

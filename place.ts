@@ -99,14 +99,33 @@ export function sortedParts(parts: readonly string[]): string[] {
   return [...new Set(parts)].sort()
 }
 
-/** The one spelling of a place. Stable: these strings are written in people's files. */
-export function placeKey(place: Place): string {
+/** A place spelled whole, its kehikko included: how keys were written before a place was its space's. Read, never written. */
+export function olderKey(place: Place): string {
   const parts = sortedParts(place.parts)
   return [
     `epic=${place.epic ?? NONE}`,
     `parts=${parts.length ? parts.join('+') : NONE}`,
     `kehikko=${spellKehikko(place.kehikko)}`,
   ].join(';')
+}
+
+/**
+ * The one spelling of a place: what it is FILED under. Stable: these strings are written in people's files.
+ *
+ * The space's, never the kehikko's (protocol 2.133.0: a module's instance belongs to the space). A kehikko
+ * is only how the space is arranged, and a space that swaps its kehikko keeps its conversations, so the key
+ * says `kehikko=-` whatever the place's kehikko is; the kehikko stays beside the key, for reading. A key
+ * written before this, with a kehikko in it, still reads (`readPlaceKey`) and is that space's
+ * (`spaceKeyOf`): `record.ts` finds such entries lazily.
+ */
+export function placeKey(place: Place): string {
+  return olderKey({ ...place, kehikko: null })
+}
+
+/** The space's key for any key this module ever wrote, the older ones with a kehikko included; null for anything else. */
+export function spaceKeyOf(key: string): string | null {
+  const place = readPlaceKey(key)
+  return place ? placeKey(place) : null
 }
 
 /**
@@ -134,6 +153,6 @@ export function readPlaceKey(key: string): Place | null {
     which = { id: Number(kehikko) }
   }
   const place: Place = { epic: epic === NONE ? null : epic, parts: ids, kehikko: which }
-  /* Sorted, deduplicated and spelled the one way, or it is not a key. */
-  return placeKey(place) === key ? place : null
+  /* Sorted, deduplicated and spelled the one way, or it is not a key. An older key keeps its kehikko. */
+  return olderKey(place) === key ? place : null
 }

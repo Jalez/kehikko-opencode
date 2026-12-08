@@ -19,9 +19,9 @@ import { acceptTask, vouchHost, type Before, type VouchHostOptions } from 'kehik
 
 import { freshToken } from './doorConfig.ts'
 import { ID } from './manifest.ts'
-import { placeKey, readPlaceKey } from './place.ts'
+import { placeKey } from './place.ts'
 import type { Program } from './program.ts'
-import { assign, disconnect, homeOf, projectRoot, readPlaces, recordedIds, tokenFor, type NamedPlace, type Places } from './record.ts'
+import { assign, disconnect, homeOf, placeAt, projectRoot, readPlaces, recordedIds, tokenFor, type NamedPlace, type Places } from './record.ts'
 
 /**
  * Adopting a tracker item with the OpenCode conversation that worked on it (protocol 2.88.0): the
@@ -111,7 +111,8 @@ const keyOf = (place: ConversationPlace | null): string | null => (place ? place
  */
 export function placeNow(places: Places, session: string): { key: string | null; place: ConversationPlace | null } {
   const key = homeOf(places, session)
-  const read = key ? readPlaceKey(key) : null
+  /* The kehikko said is the one written beside the space's key (protocol 2.133.0 files by the space). */
+  const read = key ? placeAt(places, key) : null
   if (!key || !read) return { key: null, place: null }
   return { key, place: { epic: read.epic, parts: read.parts, kehikko: read.kehikko && 'key' in read.kehikko ? read.kehikko.key : null } }
 }
