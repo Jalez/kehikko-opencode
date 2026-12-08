@@ -172,6 +172,20 @@ describe('what the plugin says, and to whom', () => {
     expect((third.parts[1] as { text: string }).text).toContain('told at SessionStart')
   })
 
+  test('between tool calls (Jalez/kehikko#558): what the module has for the session follows the tool’s output; a subagent’s call asks nothing', async () => {
+    const hooks = await plugin()
+    const output = { title: 'read', output: 'the file', metadata: {} }
+    await hooks['tool.execute.after']({ tool: 'read', sessionID: SESSION, callID: 'c' }, output)
+    expect(output.output).toBe('the file\n\nKehikot: told at PostToolUse')
+    expect(heard.map((one) => one.url)).toContain(`/api/context?event=PostToolUse&session=${SESSION}`)
+    heard.length = 0
+    await hooks.event(ev('session.created', { info: { id: CHILD, parentID: SESSION, title: 'Look (@explore subagent)' } }))
+    const child = { title: 'grep', output: 'found', metadata: {} }
+    await hooks['tool.execute.after']({ tool: 'grep', sessionID: CHILD, callID: 'x' }, child)
+    expect(child.output).toBe('found')
+    expect(heard.some((one) => one.url.startsWith('/api/context'))).toBe(false)
+  })
+
   test('with no token there is nothing to be told with, and the prompt is left as it was', async () => {
     const hooks = await plugin({ kit: kitOf(null) })
     const output = { message: { id: 'msg_1' }, parts: [{ id: 'prt_0001', type: 'text', text: 'hello' }] }
@@ -268,11 +282,12 @@ describe('what the plugin says, and to whom', () => {
       expect(JSON.parse(asked.body!)).toEqual({ tool: 'bash', args: { command: 'bun test --watch' } })
       const result = { title: 't', output: 'ok', metadata: {} }
       await hooks['tool.execute.after']({ ...input, args: output.args }, result)
-      expect(result.output).toBe('Kehikot: Queue ran this command through its own instead.\n\nok')
+      /* The guard's words before the output; after it, what the module has for the session between tool calls (#558: the stand-in always has some). */
+      expect(result.output).toBe('Kehikot: Queue ran this command through its own instead.\n\nok\n\nKehikot: told at PostToolUse')
       /* Once: another call's output is its own. */
       const other = { title: 't', output: 'plain', metadata: {} }
       await hooks['tool.execute.after']({ ...input, callID: 'call_2' }, other)
-      expect(other.output).toBe('plain')
+      expect(other.output).toBe('plain\n\nKehikot: told at PostToolUse')
     })
 
     test('a refusal throws the module’s words, which OpenCode makes the tool’s error', async () => {

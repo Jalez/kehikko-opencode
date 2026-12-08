@@ -42,6 +42,7 @@ import { context, guard, readTold, toldWords, unguardedHook, type GuardAnswer, t
 import type { PlacedGuard } from 'kehikot-module-protocol'
 import { ID } from './manifest.ts'
 import { stepRecorder } from './stepRecord.ts'
+import { betweenTools } from 'kehikot-agent-kit/serve/between-tools'
 import type { TurnRecorder } from 'kehikot-agent-kit/record/turns'
 import type { AgentTaskStopResult, TaskStep } from 'kehikot-module-protocol'
 
@@ -1346,6 +1347,8 @@ export class Runs {
   private readonly readOnlyIds = new Set<string>()
   /** The guards the host last handed for each session token (protocol 2.61.0), for its shell commands. In memory: a restart asks again. */
   private readonly guardsKept = new Map<string, { at: number; guards: PlacedGuard[] }>()
+  /** When a session asks for news between its tool calls (#558): after the host knocked for its project, or a minute on. */
+  readonly between = betweenTools()
   /** The work queue the host names (workQueue.ts): what a session is told about handing it heavy work, in its own words. */
   readonly workQueue: WorkQueueLookup
   private readonly program: Program
@@ -2617,6 +2620,7 @@ export class Runs {
         keepGuards: (one, guards) => this.keepGuards(one, guards),
         keptGuards: (one) => this.keptGuards(one),
         workQueue: () => this.workQueue.fresh(),
+        between: this.between,
       },
     )
   }

@@ -790,7 +790,13 @@ export async function answer(
   /* `agent.delivery` (protocol 2.96.0): the host knocks after it keeps a message in a project, and the
      module delivers to the conversations it runs there that have messages waiting (`messageDelivery`).
      The knock grants nothing: what a session may read is the host's to say when this module asks. */
-  if (path === DELIVER_PATH) return deliveryReply(method, body, async () => (await theRuns().delivery?.tick()) ?? 0)
+  if (path === DELIVER_PATH)
+    return deliveryReply(method, body, async (project) => {
+      /* A session in a turn asks at its next tool call (#558); one at its prompt is typed to, as before. */
+      const root = projectRoot(project)
+      theRuns().between.knocked(root.ok ? root.value : project)
+      return (await theRuns().delivery?.tick()) ?? 0
+    })
 
   /* `/kehikot-here`, typed by a person in an OpenCode conversation (see here.ts): the session's
      plugin posts the conversation's own id, with its run's secret. Without that secret the id is
