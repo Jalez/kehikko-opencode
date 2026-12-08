@@ -15,7 +15,7 @@ import { KEHIKKO_SKILLS_HEAD, NOTES_VERSION, UPDATED_HEAD, finishLine, mapLine, 
 import { freshToken } from '../doorConfig.ts'
 import { TURN_REMINDER, activityItemsSchema } from 'kehikot-module-protocol'
 import { PROGRAM, type Active, type Program, type Recorded } from '../program.ts'
-import { assign, detach, ignore, readPlaces, sessionsAt, tokenFor, writeSettings, readSettings, type NamedPlace } from '../record.ts'
+import { assign, detach, ignore, projectRoot, readPlaces, sessionsAt, tokenFor, writeSettings, readSettings, type NamedPlace } from '../record.ts'
 import { DEFAULTS } from '../settings.ts'
 import { removeKit } from '../skills.ts'
 import type { DoorsAsked, HostPlace, ModuleOn, SessionDoor } from '../doorConfig.ts'
@@ -3035,6 +3035,22 @@ describe('a session started here knows its place and its kehikko’s modules, an
     }
     const recordedPlaceOf = async (token: string, dir: string, facts?: string) =>
       (await answer('GET', '/api/kehikot/place', new URLSearchParams({ 'kehikot-place': token, project: dir, ...(facts ? { facts } : {}) }), null, null))?.body
+
+    test('between tool calls the host is asked only after it knocked for the project, or a minute on (Jalez/kehikko#558)', async () => {
+      const dir = project()
+      const { w, asked, open } = boarded(dir)
+      const { token } = await open()
+      await w.runs.context('UserPromptSubmit', B, token)
+      asked.length = 0
+      expect(await w.runs.context('PostToolUse', B, token)).toBeNull()
+      expect(asked).toHaveLength(0)
+      const root = projectRoot(dir)
+      w.runs.between.knocked(root.ok ? root.value : dir)
+      await w.runs.context('PostToolUse', B, token)
+      expect(asked).toHaveLength(1)
+      expect(await w.runs.context('PostToolUse', B, token)).toBeNull()
+      expect(asked).toHaveLength(1)
+    })
 
     test('asked for where it is said: at a start, at a prompt and for a subagent; never at the spawn, nor for a guard lookup', async () => {
       const dir = project()
