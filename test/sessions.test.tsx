@@ -253,11 +253,11 @@ describe('the kehikko by its key', () => {
     expect(s.order.filter((one) => one.startsWith('rekey '))).toEqual(['rekey 4072c9e5 writing 28', 'rekey review-2 review 4'])
   })
 
-  test('a host that sends no key is not asked about one: the place is the row number, as before', async () => {
+  test('a host that sends no key is not asked about one: the place is the space, as with one', async () => {
     const s = server({ [KEY()]: [row('a')] })
     const { container } = render(<Sessions theme="dark" at={at()} api={s.api} />)
     await flush()
-    expect(KEY()).toBe('epic=thesis;parts=-;kehikko=3')
+    expect(KEY()).toBe('epic=thesis;parts=-;kehikko=-')
     expect(shown(container)).toEqual(['whole@3:a'])
     expect(s.order).toEqual([`read ${KEY()}`])
   })
@@ -354,7 +354,7 @@ describe('moving between places', () => {
     expect(mounted.map((one) => naming(one.target)).sort()).toEqual(['methods+results@3:new', 'results@3:r'])
   })
 
-  test('another kehikko and another epic are other places too, and the order parts were picked in is not', async () => {
+  test('another epic is another place, the order parts were picked in is not, and another kehikko is not either (protocol 2.133.0)', async () => {
     const s = server()
     const { container, rerender } = render(<Sessions theme="dark" at={at(['methods', 'results'])} api={s.api} />)
     await flush()
@@ -363,12 +363,13 @@ describe('moving between places', () => {
     await flush()
     expect(mounted).toEqual([first])
     act(() => first.say({ typed: true }))
+    /* The space swapped its kehikko: the same conversation, still on screen, nothing new started. */
     rerender(<Sessions theme="dark" at={at(['methods', 'results'], 4)} api={s.api} />)
     await flush()
-    act(() => view('methods+results@4:new').say({ typed: true }))
+    expect(mounted).toEqual([first])
     rerender(<Sessions theme="dark" at={at(['methods', 'results'], 4, 'other-epic')} api={s.api} />)
     await flush()
-    expect(all(container).length).toBe(3)
+    expect(all(container).length).toBe(2)
   })
 
   test('a place with several sessions: what was chosen in the View menu is what is there on return', async () => {

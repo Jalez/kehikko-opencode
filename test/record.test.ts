@@ -7,7 +7,7 @@ import { moduleFile } from 'kehikot-module-protocol'
 
 import { ID } from '../manifest.ts'
 import { placeKey } from '../place.ts'
-import { IGNORE, attach, detach, follow, markSession, note, readPlaces, rekey, sessionsAt, type Places } from '../record.ts'
+import { IGNORE, attach, detach, follow, markSession, note, readPlaces, rekey, sessionsAt } from '../record.ts'
 
 const made: string[] = []
 const project = () => {
@@ -58,7 +58,7 @@ describe('the record of which session belongs where', () => {
     expect(written).toEqual({
       version: 1,
       places: {
-        'epic=thesis;parts=methods+results;kehikko=3': {
+        'epic=thesis;parts=methods+results;kehikko=-': {
           epic: 'thesis',
           parts: ['methods', 'results'],
           kehikko: { id: 3, name: 'writing' },
@@ -180,222 +180,111 @@ describe('the record of which session belongs where', () => {
  * `rekey` is the one place a NAME is compared, and it writes into people's
  * projects: each rule it follows is pinned here on its own.
  */
-describe('a kehikko by its key', () => {
-  const KEYED = { epic: 'thesis', parts: ['methods'], kehikko: { key: '4072c9e5' }, kehikkoName: 'writing', kehikkoId: 3 }
-  const C = 'ses_33333333333343338333333333333333'
-  const D = 'ses_44444444444444448444444444444444'
+describe('a place is its space’s, not its kehikko’s (protocol 2.133.0)', () => {
+  const C = '33333333-3333-4333-8333-333333333333'
+  const D = '44444444-4444-4444-8444-444444444444'
+  const WIDE = { epic: 'thesis', parts: ['methods'], kehikko: { key: 'wide' }, kehikkoName: 'Wide', kehikkoId: 3 }
+  const NARROW = { epic: 'thesis', parts: ['methods'], kehikko: { key: 'narrow' }, kehikkoName: 'Narrow', kehikkoId: 4 }
+  const SPACE = 'epic=thesis;parts=methods;kehikko=-'
   const file = (dir: string) => moduleFile(dir, ID, 'places')!
   const raw = (dir: string) => readFileSync(file(dir), 'utf8')
-  /** A file as a release before keys wrote it. */
-  const old = (dir: string, entries: Record<string, { name: string; sessions: string[] }>, more: Record<string, unknown> = {}) => {
+  /** A file as a release before spaces wrote it: entries under keys with a kehikko in them. */
+  const old = (dir: string, entries: Record<string, { sessions: string[]; current?: string; own?: string; name?: string }>, lastActive: Record<string, string> = {}) => {
     mkdirSync(join(dir, '.kehikot', 'opencode'), { recursive: true })
     const written = {
       version: 1,
-      places: {
-        ...Object.fromEntries(
-          Object.entries(entries).map(([key, { name, sessions }]) => {
-            const found = /^epic=([^;]+);parts=([^;]+);kehikko=(\d+)$/.exec(key)!
-            return [key, { epic: found[1], parts: found[2] === '-' ? [] : found[2]!.split('+'), kehikko: { id: Number(found[3]), name }, sessions }]
-          }),
-        ),
-        ...more,
-      },
-      sessions: Object.fromEntries([A, B, C, D].map((id) => [id, { added: '2026-10-01T00:00:00.000Z', label: `the session ${id.slice(0, 1)}`, lastActive: null }])),
+      places: Object.fromEntries(
+        Object.entries(entries).map(([key, { sessions, current, own, name }]) => {
+          const found = /^epic=([^;]+);parts=([^;]+);kehikko=(key:)?([^;]+)$/.exec(key)!
+          const kehikko = found[3] ? { key: found[4], name: name ?? '' } : { id: Number(found[4]), name: name ?? '' }
+          return [key, { epic: found[1], parts: found[2] === '-' ? [] : found[2]!.split('+'), kehikko, sessions, ...(current ? { current } : {}), ...(own ? { own } : {}) }]
+        }),
+      ),
+      sessions: Object.fromEntries([A, B, C, D].map((id) => [id, { added: '2026-10-01T00:00:00.000Z', label: `the session ${id.slice(0, 1)}`, lastActive: lastActive[id] ?? null }])),
     }
     writeFileSync(file(dir), `${JSON.stringify(written, null, 2)}\n`)
   }
-  const OPEN = { key: '4072c9e5', name: 'writing', id: 28 }
 
-  test('is what the place is filed under, with the row number beside it as a note that is never looked up', () => {
+  test('a conversation is filed under the space, with the kehikko it was last on beside it for reading', () => {
     const dir = project()
-    attach(dir, KEYED, A)
+    attach(dir, WIDE, A)
     expect(JSON.parse(raw(dir)).places).toEqual({
-      'epic=thesis;parts=methods;kehikko=key:4072c9e5': { epic: 'thesis', parts: ['methods'], kehikko: { key: '4072c9e5', id: 3, name: 'writing' }, sessions: [A], current: A },
+      [SPACE]: { epic: 'thesis', parts: ['methods'], kehikko: { key: 'wide', id: 3, name: 'Wide' }, sessions: [A], current: A },
     })
-    /* Renumbered and renamed: the same entry, brought up to date. */
-    attach(dir, { ...KEYED, kehikkoId: 28, kehikkoName: 'drafting' }, B)
-    const read = places(dir)
-    expect(Object.keys(read.places)).toEqual([placeKey(KEYED)])
-    expect(read.places[placeKey(KEYED)]).toEqual({ epic: 'thesis', parts: ['methods'], kehikko: { key: '4072c9e5', id: 28, name: 'drafting' }, sessions: [A, B], current: B })
-    /* With no number said, the last one seen is kept; with none ever seen there is none. */
-    attach(dir, { epic: 'thesis', parts: ['methods'], kehikko: { key: '4072c9e5' } }, B)
-    expect(places(dir).places[placeKey(KEYED)]?.kehikko).toEqual({ key: '4072c9e5', id: 28, name: 'drafting' })
-    attach(dir, { epic: 'thesis', parts: [], kehikko: { key: '4072c9e5' }, kehikkoName: 'drafting' }, B)
-    expect(places(dir).places['epic=thesis;parts=-;kehikko=key:4072c9e5']?.kehikko).toEqual({ key: '4072c9e5', name: 'drafting' })
   })
 
-  test('a key that is all digits and the row number of the same digits are two places in one file', () => {
+  test('a kehikko swap keeps the space’s conversation: the same entry, its own and its last open', () => {
     const dir = project()
-    attach(dir, { epic: 'thesis', parts: [], kehikko: { key: '12345678' }, kehikkoName: 'writing' }, A)
-    attach(dir, { epic: 'thesis', parts: [], kehikko: { id: 12345678 }, kehikkoName: 'another' }, B)
+    attach(dir, WIDE, A)
+    /* The space swapped its kehikko: the place it is asked for is the same place. */
+    expect(placeKey(NARROW)).toBe(placeKey(WIDE))
+    expect(sessionsAt(places(dir), placeKey(NARROW))).toEqual([A])
+    attach(dir, NARROW, B)
     const read = places(dir)
-    expect(Object.keys(read.places).sort()).toEqual(['epic=thesis;parts=-;kehikko=12345678', 'epic=thesis;parts=-;kehikko=key:12345678'])
-    expect(read.places['epic=thesis;parts=-;kehikko=key:12345678']).toMatchObject({ kehikko: { key: '12345678', name: 'writing' }, sessions: [A] })
-    expect(read.places['epic=thesis;parts=-;kehikko=12345678']).toMatchObject({ kehikko: { id: 12345678, name: 'another' }, sessions: [B] })
+    expect(Object.keys(read.places)).toEqual([SPACE])
+    expect(read.places[SPACE]).toMatchObject({ sessions: [A, B], current: B, kehikko: { key: 'narrow', id: 4, name: 'Narrow' } })
   })
 
-  test('which kehikko an entry is about is read off its key, not off what is written beside it', () => {
+  test('an older file is found lazily: the space’s entry is made from its kehikot’s, the most recent first, and nothing is deleted', () => {
     const dir = project()
-    attach(dir, KEYED, A)
+    old(
+      dir,
+      {
+        'epic=thesis;parts=methods;kehikko=key:wide': { sessions: [A, B], current: B, own: A, name: 'Wide' },
+        'epic=thesis;parts=methods;kehikko=key:narrow': { sessions: [C], current: C, own: C, name: 'Narrow' },
+        'epic=thesis;parts=-;kehikko=3': { sessions: [D], current: D, name: 'Old' },
+      },
+      { [A]: '2026-10-02T00:00:00.000Z', [B]: '2026-10-03T00:00:00.000Z', [C]: '2026-11-01T00:00:00.000Z' },
+    )
+    const before = raw(dir)
+    const read = places(dir)
+    /* Narrow was used last: its conversation is the space's, Wide's are in its list. */
+    expect(read.places[SPACE]).toEqual({ epic: 'thesis', parts: ['methods'], kehikko: { key: 'narrow', name: 'Narrow' }, sessions: [C, A, B], current: C, own: C })
+    expect(read.places['epic=thesis;parts=-;kehikko=-']).toMatchObject({ sessions: [D], current: D, kehikko: { id: 3, name: 'Old' } })
+    expect(Object.keys(read.places).sort()).toEqual(['epic=thesis;parts=-;kehikko=-', SPACE])
+    /* Reading wrote nothing. */
+    expect(raw(dir)).toBe(before)
+    /* The next write keeps every older entry as it was, beside the space's. */
+    attach(dir, NARROW, D)
+    const written = JSON.parse(raw(dir)).places
+    expect(written['epic=thesis;parts=methods;kehikko=key:wide']).toEqual(JSON.parse(before).places['epic=thesis;parts=methods;kehikko=key:wide'])
+    expect(written['epic=thesis;parts=methods;kehikko=key:narrow']).toEqual(JSON.parse(before).places['epic=thesis;parts=methods;kehikko=key:narrow'])
+    expect(written[SPACE].sessions).toEqual([C, A, B, D])
+  })
+
+  test('once the space has its own entry, the older ones are not folded in again: one taken off does not come back', () => {
+    const dir = project()
+    old(dir, { 'epic=thesis;parts=methods;kehikko=key:wide': { sessions: [A, B], current: B } })
+    detach(dir, SPACE, B)
+    const read = places(dir)
+    expect(sessionsAt(read, SPACE)).toEqual([A])
+    expect(Object.keys(read.places)).toEqual([SPACE])
+  })
+
+  test('a conversation that belonged to an older key belongs to its space’s', () => {
+    const dir = project()
+    old(dir, { 'epic=thesis;parts=methods;kehikko=key:wide': { sessions: [A] } })
     const written = JSON.parse(raw(dir))
-    written.places[placeKey(KEYED)].kehikko = { key: 'somebody-else', id: 'nine', name: 'writing' }
-    written.places['epic=thesis;parts=-;kehikko=7'] = { kehikko: { key: '4072c9e5', id: 99, name: 'old' }, sessions: [B] }
+    written.sessions[A].home = 'epic=thesis;parts=methods;kehikko=key:wide'
     writeFileSync(file(dir), JSON.stringify(written))
-    const read = places(dir)
-    expect(read.places[placeKey(KEYED)]?.kehikko).toEqual({ key: '4072c9e5', name: 'writing' })
-    expect(read.places['epic=thesis;parts=-;kehikko=7']?.kehikko).toEqual({ id: 7, name: 'old' })
+    expect(places(dir).sessions[A]?.home).toBe(SPACE)
   })
 
-  test('a host that sends no key still files by the row number, exactly as before', () => {
+  test('bringing an older file across to a kehikko’s key has nothing left to do', () => {
     const dir = project()
-    attach(dir, METHODS, A)
-    expect(JSON.parse(raw(dir)).places).toEqual({ 'epic=thesis;parts=methods;kehikko=3': { epic: 'thesis', parts: ['methods'], kehikko: { id: 3, name: 'writing' }, sessions: [A], current: A } })
-  })
-
-  test('migration: an entry filed under a row number whose kehikko NAME is the open one’s is re-keyed, epic and parts unchanged', () => {
-    const dir = project()
-    old(dir, {
-      'epic=thesis;parts=-;kehikko=3': { name: 'writing', sessions: [A] },
-      'epic=thesis;parts=methods+results;kehikko=3': { name: 'writing', sessions: [B, C] },
-    })
-    expect(rekey(dir, OPEN)).toEqual({ ok: true, value: { moved: 2 } })
-    expect(JSON.parse(raw(dir)).places).toEqual({
-      'epic=thesis;parts=-;kehikko=key:4072c9e5': { epic: 'thesis', parts: [], kehikko: { key: '4072c9e5', id: 28, name: 'writing' }, sessions: [A] },
-      'epic=thesis;parts=methods+results;kehikko=key:4072c9e5': { epic: 'thesis', parts: ['methods', 'results'], kehikko: { key: '4072c9e5', id: 28, name: 'writing' }, sessions: [B, C] },
-    })
-    /* What is known about each session is carried untouched. */
-    expect(places(dir).sessions[A]?.label).toBe('the session s')
-  })
-
-  test('migration: never by id — the same number under another name is another kehikko, and stays', () => {
-    const dir = project()
-    old(dir, {
-      'epic=thesis;parts=-;kehikko=28': { name: 'review', sessions: [A] },
-      'epic=thesis;parts=-;kehikko=3': { name: 'writing', sessions: [B] },
-    })
-    /* The open kehikko is row 28 today. The entry filed under 28 belonged to whatever was 28 then. */
-    expect(rekey(dir, OPEN)).toEqual({ ok: true, value: { moved: 1 } })
-    const read = places(dir)
-    expect(read.places['epic=thesis;parts=-;kehikko=28']).toEqual({ epic: 'thesis', parts: [], kehikko: { id: 28, name: 'review' }, sessions: [A] })
-    expect(read.places['epic=thesis;parts=-;kehikko=key:4072c9e5']?.sessions).toEqual([B])
-  })
-
-  test('migration: one kehikko a renumbering had split across several numbers comes back together, as a set', () => {
-    const dir = project()
-    /* It was 2, then 9, then 28, and sessions were filed under each. */
-    old(dir, {
-      'epic=thesis;parts=-;kehikko=2': { name: 'writing', sessions: [A, B] },
-      'epic=thesis;parts=-;kehikko=9': { name: 'writing', sessions: [B, C] },
-      'epic=thesis;parts=methods;kehikko=9': { name: 'writing', sessions: [D] },
-    })
-    expect(rekey(dir, OPEN)).toEqual({ ok: true, value: { moved: 3 } })
-    const read = places(dir)
-    expect(Object.keys(read.places)).toEqual(['epic=thesis;parts=-;kehikko=key:4072c9e5', 'epic=thesis;parts=methods;kehikko=key:4072c9e5'])
-    expect(read.places['epic=thesis;parts=-;kehikko=key:4072c9e5']?.sessions).toEqual([A, B, C])
-    expect(read.places['epic=thesis;parts=methods;kehikko=key:4072c9e5']?.sessions).toEqual([D])
-  })
-
-  test('migration: where the key already has an entry, the session lists are merged as a set — the key’s own first', () => {
-    for (const keyedFirst of [true, false]) {
-      const dir = project()
-      /* The key's entry carries another name (the kehikko was called something else when it was written), so the name is unclaimed. */
-      const target = { 'epic=thesis;parts=-;kehikko=key:4072c9e5': { epic: 'thesis', parts: [], kehikko: { key: '4072c9e5', id: 5, name: 'drafting' }, sessions: [C, A] } }
-      old(dir, { 'epic=thesis;parts=-;kehikko=3': { name: 'writing', sessions: [A, B] } }, target)
-      if (keyedFirst) {
-        const written = JSON.parse(raw(dir)) as Places
-        written.places = Object.fromEntries(Object.entries(written.places).reverse())
-        writeFileSync(file(dir), JSON.stringify(written))
-      }
-      expect(rekey(dir, OPEN)).toEqual({ ok: true, value: { moved: 1 } })
-      const read = places(dir)
-      expect(Object.keys(read.places)).toEqual(['epic=thesis;parts=-;kehikko=key:4072c9e5'])
-      expect(read.places['epic=thesis;parts=-;kehikko=key:4072c9e5']?.sessions).toEqual([C, A, B])
-      /* What was written beside the key's own entry is kept. */
-      expect(read.places['epic=thesis;parts=-;kehikko=key:4072c9e5']?.kehikko).toEqual({ key: '4072c9e5', id: 5, name: 'drafting' })
-    }
-  })
-
-  test('migration: once a keyed entry claims the name, entries under row numbers are left alone', () => {
-    const dir = project()
-    const claimed = { 'epic=thesis;parts=methods;kehikko=key:4072c9e5': { epic: 'thesis', parts: ['methods'], kehikko: { key: '4072c9e5', id: 28, name: 'writing' }, sessions: [C] } }
-    old(dir, { 'epic=thesis;parts=-;kehikko=3': { name: 'writing', sessions: [A] } }, claimed)
+    old(dir, { 'epic=thesis;parts=-;kehikko=3': { sessions: [A], name: 'writing' } })
     const before = raw(dir)
-    expect(rekey(dir, OPEN)).toEqual({ ok: true, value: { moved: 0 } })
-    expect(raw(dir)).toBe(before)
-    /* Claimed by ANOTHER kehikko of the same name is the same: whose the old entries were cannot be told. */
-    expect(rekey(dir, { key: 'another-one', name: 'writing', id: 4 })).toEqual({ ok: true, value: { moved: 0 } })
+    expect(rekey(dir, { key: '4072c9e5', name: 'writing' })).toEqual({ ok: true, value: { moved: 0 } })
     expect(raw(dir)).toBe(before)
   })
 
-  test('migration: it runs once — the second time the name is claimed, and what an older host files afterwards is not swept up', () => {
+  test('among other writes at once, none is lost', async () => {
     const dir = project()
-    old(dir, { 'epic=thesis;parts=-;kehikko=3': { name: 'writing', sessions: [A] } })
-    expect(rekey(dir, OPEN)).toEqual({ ok: true, value: { moved: 1 } })
-    attach(dir, { epic: 'thesis', parts: ['methods'], kehikko: { id: 3 }, kehikkoName: 'writing' }, B)
-    const before = raw(dir)
-    expect(rekey(dir, OPEN)).toEqual({ ok: true, value: { moved: 0 } })
-    expect(raw(dir)).toBe(before)
-    expect(sessionsAt(places(dir), 'epic=thesis;parts=methods;kehikko=3')).toEqual([B])
-  })
-
-  test('migration: entries that match nothing stay exactly as they are, byte for byte, and can still be read', () => {
-    const dir = project()
-    old(dir, {
-      'epic=thesis;parts=-;kehikko=3': { name: 'review', sessions: [A] },
-      'epic=thesis;parts=methods;kehikko=9': { name: '', sessions: [B] },
-    }, { 'epic=-;parts=-;kehikko=-': { epic: null, parts: [], kehikko: null, sessions: [C] } })
-    const before = raw(dir)
-    expect(rekey(dir, OPEN)).toEqual({ ok: true, value: { moved: 0 } })
-    expect(raw(dir)).toBe(before)
-    /* A kehikko with no name matches nothing either, not even an entry with none. */
-    expect(rekey(dir, { key: '4072c9e5', name: '' })).toEqual({ ok: true, value: { moved: 0 } })
-    expect(raw(dir)).toBe(before)
-    expect(sessionsAt(places(dir), 'epic=thesis;parts=-;kehikko=3')).toEqual([A])
-    expect(sessionsAt(places(dir), 'epic=thesis;parts=methods;kehikko=9')).toEqual([B])
-  })
-
-  test('migration: the unmatched are carried through a migration that does move something, untouched', () => {
-    const dir = project()
-    old(dir, {
-      'epic=thesis;parts=-;kehikko=3': { name: 'writing', sessions: [A] },
-      'epic=thesis;parts=-;kehikko=4': { name: 'review', sessions: [B] },
-    }, { 'epic=-;parts=-;kehikko=-': { epic: null, parts: [], kehikko: null, sessions: [C] } })
-    expect(rekey(dir, OPEN)).toEqual({ ok: true, value: { moved: 1 } })
-    const read = places(dir)
-    expect(Object.keys(read.places)).toEqual(['epic=thesis;parts=-;kehikko=key:4072c9e5', 'epic=thesis;parts=-;kehikko=4', 'epic=-;parts=-;kehikko=-'])
-    expect(read.places['epic=thesis;parts=-;kehikko=4']).toEqual({ epic: 'thesis', parts: [], kehikko: { id: 4, name: 'review' }, sessions: [B] })
-    expect(read.places['epic=-;parts=-;kehikko=-']).toEqual({ epic: null, parts: [], kehikko: null, sessions: [C] })
-  })
-
-  test('migration: reading never does it — only the explicit step writes', () => {
-    const dir = project()
-    old(dir, { 'epic=thesis;parts=-;kehikko=3': { name: 'writing', sessions: [A] } })
-    const before = raw(dir)
-    const read = places(dir)
-    expect(Object.keys(read.places)).toEqual(['epic=thesis;parts=-;kehikko=3'])
-    expect(sessionsAt(read, 'epic=thesis;parts=-;kehikko=key:4072c9e5')).toEqual([])
-    expect(raw(dir)).toBe(before)
-  })
-
-  test('migration: with nothing recorded nothing is made — no folder, no file', () => {
-    const dir = project()
-    expect(rekey(dir, OPEN)).toEqual({ ok: true, value: { moved: 0 } })
-    expect(existsSync(join(dir, '.kehikot'))).toBe(false)
-    expect(rekey(null, OPEN).ok).toBe(false)
-    expect(rekey(dir, { key: 'Not A Key', name: 'writing' }).ok).toBe(false)
-  })
-
-  test('migration: among other writes at once, none is lost', async () => {
-    const dir = project()
-    old(dir, { 'epic=thesis;parts=-;kehikko=3': { name: 'writing', sessions: [A] } })
-    const ids = Array.from({ length: 20 }, (_, n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`)
-    await Promise.all([
-      ...ids.map(async (id, n) => attach(dir, { epic: 'thesis', parts: [`part-${n}`], kehikko: { key: '4072c9e5' }, kehikkoName: 'elsewhere' }, id)),
-      (async () => rekey(dir, OPEN))(),
-    ])
+    old(dir, { 'epic=thesis;parts=methods;kehikko=key:wide': { sessions: [A] } })
+    await Promise.all(Array.from({ length: 20 }, (_, n) => Promise.resolve().then(() => attach(dir, { epic: 'thesis', parts: [`p-${n}`], kehikko: { key: 'narrow' } }, B))))
     const read = places(dir)
     expect(Object.keys(read.places).length).toBe(21)
-    expect(read.places['epic=thesis;parts=-;kehikko=key:4072c9e5']?.sessions).toEqual([A])
+    expect(read.places[SPACE]?.sessions).toEqual([A])
   })
 })
 

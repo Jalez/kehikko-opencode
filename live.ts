@@ -17,11 +17,11 @@ import { DECISION_EVENT, DELIVER_MOST, LIMITS, isPersonMessage, wakeMessages, RE
 
 import { emptyPrompt, promptAfter, typedByPerson, type Prompt } from './input.ts'
 import { Gauges, contextOf, type Context, type Reported } from './meter.ts'
-import { isKehikkoKey, kehikkoOf, placeKey, sortedParts, type Kehikko } from './place.ts'
+import { isKehikkoKey, kehikkoOf, placeKey, readPlaceKey, sortedParts, type Kehikko } from './place.ts'
 import { readSpace, type SpaceStep } from './spaces.ts'
 import { PERSON_FRAME, cutOffs, cutOffWords, lastPrompt, midTurn, type CutOff } from './cutoff.ts'
 import { LABEL_CHARS, PROGRAM, WORDS, headOf, home, learnSession, learnedSession, recordFile, sessionName, type Active, type ActiveStatus, type Program, type Running, type State } from './program.ts'
-import { PLACE_TOKEN, assign, attach, born, readsOnly, byToken, follow, homeOf, isDetached, markSession, markSessions, note, projectRoot, readPlaces, readSettings, recordedIds, sighted, stayDetached, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
+import { PLACE_TOKEN, assign, attach, born, readsOnly, byToken, follow, homeOf, isDetached, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readSettings, recordedIds, sighted, stayDetached, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
 import { decisionReply, endReply, type AnswerWay, type Standing } from './told.ts'
 import { readKeptGuards, writeKeptGuards } from './restarted.ts'
 import { removeKit, sessionKit, sweepKits, writeUnguarded } from './skills.ts'
@@ -31,7 +31,6 @@ import { sessionFlags } from './settings.ts'
 /** The project's flags without its chosen agent (protocol 2.126.0: one that only reads runs the plan agent). */
 const withoutAgent = (flags: readonly string[]): string[] => flags.filter((one, i) => one !== '--agent' && flags[i - 1] !== '--agent')
 import { configDirOf, freshToken, hostDoors, onStartingHost, withOwnDoor, hostPlace, type DoorsAsked, type HostPlace, type SessionDoor } from './doorConfig.ts'
-import { readPlaceKey } from './place.ts'
 import { AGENT_ID, AGENT_TYPE, FOUND_MOST, isResearch, taskLine, type Found, type Told } from './research.ts'
 import { context, guard, readTold, toldWords, unguardedHook, type GuardAnswer, type HookAnswer, type Said, type Started } from './context.ts'
 import type { PlacedGuard } from 'kehikot-module-protocol'
@@ -2621,7 +2620,10 @@ export class Runs {
     const read = root.ok ? readPlaces(root.value) : null
     const recorded = read?.ok ? read.value : null
     const said = (conversation: string, key: string | null): RecordedPlace | null => {
-      const place = key ? readPlaceKey(key) : null
+      /* The kehikko off the record's entry, else the one the run was opened at (protocol 2.133.0 files by the space). */
+      const read = key ? placeAt(recorded, key) : null
+      const opened = run?.place ?? run?.at
+      const place = read && read.kehikko === null && opened && placeKey(opened) === key ? { ...read, kehikko: opened.kehikko } : read
       if (!place) return null
       /* The step it was started for (protocol 2.124.0), as the record keeps it, or the task's run before the record has it. */
       const entry = recorded && Object.hasOwn(recorded.sessions, conversation) ? recorded.sessions[conversation] : undefined
@@ -3247,7 +3249,7 @@ export class Runs {
       const words = label.replace(/\s+/g, ' ').trim().slice(0, kind === 'needs-decision' ? 1000 : 120)
       const told = { kind: kind as TurnKind, label: words }
       const end = turnEnd({ told, waking: 0 })
-      const at = hit.home ? readPlaceKey(hit.home) : null
+      const at = hit.home ? placeAt(read.value, hit.home) : null
       const place: NonNullable<ActivityRow['place']> = {}
       if (at?.epic) place.epic = at.epic
       if (at && at.parts.length > 0 && at.parts.length <= PLACE_PARTS) place.parts = [...at.parts]

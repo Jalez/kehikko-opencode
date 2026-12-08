@@ -7,12 +7,12 @@ import { NOTICE_LIMITS, type BoardTold, CLI_TOOLS, doorCarriesPlace, guardSays, 
 
 import type { DoorsAsked, HostPlace } from './doorConfig.ts'
 import { ID } from './manifest.ts'
-import { placeKey, readPlaceKey } from './place.ts'
+import { placeKey } from './place.ts'
 import type { Program } from './program.ts'
 import { BOOT, restartedSince } from './restarted.ts'
 import { restartNote, unguardedSaid } from './workQueue.ts'
 import { kitSkills, skillsText } from './skills.ts'
-import { PLACE_TOKEN, born, byToken, homeOf, projectRoot, readPlaces, readSettings, type NamedPlace, type Places } from './record.ts'
+import { PLACE_TOKEN, born, byToken, homeOf, placeAt, projectRoot, readPlaces, readSettings, type NamedPlace, type Places } from './record.ts'
 
 /**
  * What a session this module started is told of where it is, without anybody typing anything:
@@ -211,7 +211,9 @@ function writeTold(file: string, told: Told): void {
 
 /** A place filed under a key, with the names the record and the place it was started at know it by. */
 function named(key: string, places: Places, started: NamedPlace): NamedPlace | null {
-  const place = readPlaceKey(key)
+  const read = placeAt(places, key)
+  /* The kehikko it was started on, when the record has none beside the space's key yet. */
+  const place = read && read.kehikko === null && placeKey(started) === key ? { ...read, kehikko: started.kehikko } : read
   if (!place) return null
   const entry = Object.hasOwn(places.places, key) ? places.places[key] : undefined
   const same = placeKey(started) === key
