@@ -18,7 +18,9 @@
 //     its place and the modules on its kehikko, the protocol's `sessionNotes`, in full at the first
 //     prompt and after a compaction, only what changed after that (POST /api/context) — and adds
 //     the answer to the prompt as a synthetic text part, which the model reads and the TUI does
-//     not show as typed.
+//     not show as typed. After each tool call of the session itself (not a subagent's) it asks again
+//     (event PostToolUse, Jalez/kehikko#558) and appends any news to the tool's output: a message or
+//     notice that came during the turn reaches it then, not at its next prompt.
 //   - Before each call of a tool the module names (`../kehikot/tools.json`: the tools the protocol's
 //     table holds — the shell tool `bash` and the file tools `edit`, `write`, `multiedit`, `patch` at
 //     protocol 2.80.0 — each with the keys of its args the guards read), the session's own or a
@@ -478,6 +480,11 @@ export const KehikotPlugin = async (input, options = {}) => {
       const id = asked?.sessionID
       if (!SESSION.test(id ?? '') || children.has(id)) return
       await say(id, 'PostToolUse')
+      /* Between tool calls (Jalez/kehikko#558): a message or notice that came during the turn, after the tool's
+         output — OpenCode has no hook that adds context there, and the output is what the model reads next. The
+         module asks Kehikot only when it knocked for the project, or once a minute; most calls add nothing. */
+      const news = await context('PostToolUse', id)
+      if (news && output && typeof output.output === 'string') output.output = `${output.output}\n\n${news}`
     },
 
     /* The conversation's own id in every command the agent runs, for a skill written for Claude Code (`${CLAUDE_SESSION_ID}`). */
