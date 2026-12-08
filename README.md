@@ -112,7 +112,8 @@ framing it: a session belongs to a project, and only a host says which.
   what sets the module up or starts something: the conversation chooser (with New conversation and
   Disconnect this conversation in it), Make own, What this conversation was told, and the settings toggles.
 - **Settings**: resume cut-off conversations; the model (`--model provider/model`); the agent
-  (`--agent`); "Before editing or running commands" (`permission.edit: ask`, `bash: { "*": ask }`).
+  (`--agent`); other folders sessions may work in (`permission.external_directory`, checked folder by
+  folder); "Before editing or running commands" (`permission.edit: ask`, `bash: { "*": ask }`).
   Each a person's. None can make OpenCode ask less.
 - **`sessions`**, an MCP tool that reads, and **`tell_finished`**.
 - The manifest says `scope: kehikko`, `holds: ['live-sessions']`, `shows: ['agent-session']`,

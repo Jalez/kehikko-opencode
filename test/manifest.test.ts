@@ -42,9 +42,9 @@ describe('the manifest', () => {
     expect(PREFERRED_PORT).toBeGreaterThan(8000)
   })
 
-  test('says how it relates to the parts of an epic: a place is partly the parts picked', () => {
-    expect(MANIFEST.reacts).toContain('parts')
-    expect(MANIFEST.partless).toBeUndefined()
+  test('says how it relates to the parts of an epic: a place is its space, so picks make no other place', () => {
+    expect(MANIFEST.reacts ?? []).not.toContain('parts')
+    expect(MANIFEST.partless).toBeTruthy()
     expect(partsDeclaration(MANIFEST)).toEqual([])
   })
 

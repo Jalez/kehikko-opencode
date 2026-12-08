@@ -7,11 +7,9 @@ import { spaceWords } from 'kehikot-module-protocol'
  * Shared by the page and the server. Pure.
  */
 
-/** One step of a space's path: an id, and what a person calls it when the host said. */
-export interface SpaceStep {
-  id: string
-  name?: string
-}
+/** One step of a space's path, and a space off the wire: the agent kit's, the same in every agent module. */
+export { readSpace, type SpaceStep } from 'kehikot-agent-kit/page/place'
+import type { SpaceStep } from 'kehikot-agent-kit/page/place'
 
 export interface SpacePlace {
   epic: string | null
@@ -31,17 +29,4 @@ export function placeSpace(place: SpacePlace, options: { ids?: boolean } = {}): 
     },
     { ids: options.ids === true },
   )
-}
-
-/** A space off the wire, or undefined: a short list of `{ id, name? }`, bounded. */
-export function readSpace(raw: unknown): SpaceStep[] | undefined {
-  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 16) return undefined
-  const steps: SpaceStep[] = []
-  for (const one of raw) {
-    if (typeof one !== 'object' || one === null || Array.isArray(one)) return undefined
-    const { id, name } = one as { id?: unknown; name?: unknown }
-    if (typeof id !== 'string' || !/^[a-z0-9-]{1,80}$/.test(id)) return undefined
-    steps.push({ id, ...(typeof name === 'string' && name.trim() ? { name: name.slice(0, 120) } : {}) })
-  }
-  return steps
 }

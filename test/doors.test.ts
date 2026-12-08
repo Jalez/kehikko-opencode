@@ -166,7 +166,7 @@ describe('what a place holds', () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'kehikko-opencode-rekey-')))
     try {
       attach(dir, { epic: 'thesis', parts: [], kehikko: { id: 3 }, kehikkoName: 'writing' }, A)
-      const space = 'epic=thesis;parts=-;kehikko=-'
+      const space = 'thesis:kehikot.opencode'
       const file = join(dir, '.kehikot', 'opencode', 'places.json')
       /* The first read of a project begins this module's look at what a restart cut off there (`recover`): let finish first. */
       await listing(dir, space, runs)
@@ -238,7 +238,7 @@ describe('the MCP door', () => {
     const called = await rpc('tools/call', { name: 'sessions', arguments: { projectPath: project } })
     expect(called.result?.isError).toBeUndefined()
     const places = JSON.parse(called.result?.content?.[0]?.text ?? '[]') as { place: string; sessions: { id: string; firstPrompt: string }[] }[]
-    const whole = places.find((one) => one.place === 'epic=thesis;parts=-;kehikko=-')
+    const whole = places.find((one) => one.place === 'thesis:kehikot.opencode')
     expect(whole?.sessions).toMatchObject([{ id: B, firstPrompt: 'draft the results', running: false }])
 
     const other = await rpc('tools/call', { name: 'sessions', arguments: { projectPath: project, epic: 'another' } })
@@ -251,7 +251,7 @@ describe('the MCP door', () => {
     expect(await asked({ space: ['thesis', 'results'] })).toBe(await asked({ epic: 'thesis' }))
     expect(await asked({ space: 'another', epic: 'thesis' })).toContain('No session is recorded for the space "another"')
     const place = await asked({ place: { space: ['thesis', 'results'], kehikko: 3 } })
-    expect(place).toContain('epic=thesis;parts=results;kehikko=-')
+    expect(place).toContain('thesis/results:kehikot.opencode')
   })
 
   test('refuses in words an agent can read: no project, and a tool that is not here', async () => {
@@ -440,7 +440,7 @@ describe('what the list says about sessions running elsewhere, and a place with 
     expect(said.others.map((one) => one.label)).toEqual(['the same epic on another kehikko', 'the whole epic’s conversation', 'belongs to another epic', 'started in a plain terminal'])
     expect(ordered(await PROGRAM.sessions(dir), [A], placeKey(place([])), (readPlaces(dir) as { value: Parameters<typeof ordered>[3] }).value).map((each) => each.one.id)).toEqual([E, B, C])
     /* A place with no epic has no "same epic". */
-    expect(((await listing(dir, 'epic=-;parts=-;kehikko=-', runs, program)) as Listing).others.map((one) => one.near)).toEqual([undefined, undefined, undefined, undefined])
+    expect(((await listing(dir, ':kehikot.opencode', runs, program)) as Listing).others.map((one) => one.near)).toEqual([undefined, undefined, undefined, undefined])
   })
 
   test('a row says when OpenCode is running it somewhere this module did not start it — in the background, or open in another process', async () => {
@@ -482,7 +482,7 @@ describe('what the list says about sessions running elsewhere, and a place with 
     const told = await text({ place: { epic: 'thesis', parts: ['methods'], kehikko: '4072c9e5' } })
     expect(told?.isError).toBeUndefined()
     const said = told?.content?.[0]?.text ?? ''
-    expect(said).toContain('This place (epic=thesis;parts=methods;kehikko=-) has no conversation connected.')
+    expect(said).toContain('This place (thesis/methods:kehikot.opencode) has no conversation connected.')
     expect(said).toContain('starts a new OpenCode conversation')
     expect(said).toContain('/kehikot-here')
     expect(said).toContain('Nothing is offered from the project’s other sessions.')
@@ -496,7 +496,7 @@ describe('what the list says about sessions running elsewhere, and a place with 
       held[HELD] = runs
       try {
         const told = (await rpc('tools/call', { name: 'sessions', arguments: { projectPath: empty, place: { epic: 'thesis', parts: [], kehikko: '4072c9e5' } } })).result
-        expect(told?.content?.[0]?.text).toStartWith('This place (epic=thesis;parts=-;kehikko=-) has no conversation connected. Opening the module here — at any size, behind its tile too — starts a new OpenCode conversation')
+        expect(told?.content?.[0]?.text).toStartWith('This place (thesis:kehikot.opencode) has no conversation connected. Opening the module here — at any size, behind its tile too — starts a new OpenCode conversation')
         /* Filed there by itself: the command is only for a conversation started elsewhere. */
         expect(told?.content?.[0]?.text).toContain('filed under this place as its own by itself once its person first says something in it: nobody types /kehikot-here for it')
       } finally {
@@ -535,6 +535,6 @@ describe('what the list says about sessions running elsewhere, and a place with 
       expect((await text({ place: not }))?.isError).toBe(true)
     }
     /* A host with no keys names the kehikko by its row number; the place is the space's either way. */
-    expect((await text({ place: { epic: 'thesis', parts: [], kehikko: 3 } }))?.content?.[0]?.text).toContain('epic=thesis;parts=-;kehikko=-')
+    expect((await text({ place: { epic: 'thesis', parts: [], kehikko: 3 } }))?.content?.[0]?.text).toContain('thesis:kehikot.opencode')
   })
 })

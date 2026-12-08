@@ -102,6 +102,7 @@ function world(h: ReturnType<typeof host>) {
     active: async () => ({ known: true, active: [] }),
     newId: () => B,
     settled: async (_projectPath, id) => id,
+    topOf: async (_projectPath, id) => ({ id }),
     sessions: async () => [],
     environment: () => ({ PATH: '/bin' }),
   }

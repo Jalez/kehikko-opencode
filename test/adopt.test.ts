@@ -277,6 +277,7 @@ describe('start: a new conversation fed the brief, the way a place starts one', 
       newId: () => B,
       /* OpenCode names the conversation C once the brief is sent. */
       settled: async (projectPath, id) => (id === B && held.get(projectPath)?.some((one) => one.id === C) ? C : held.get(projectPath)?.some((one) => one.id === id) ? id : null),
+      topOf: async (projectPath, id) => (held.get(projectPath)?.some((one) => one.id === id) ? { id } : null),
       sessions: async (projectPath) => held.get(projectPath) ?? [],
       environment: () => ({ PATH: '/bin' }),
     }
@@ -320,7 +321,7 @@ describe('start: a new conversation fed the brief, the way a place starts one', 
     w.names(dir)
     expect(await started).toEqual({ ok: true, session: C })
     const read = readPlaces(dir)
-    expect(read.ok && read.value.sessions[C]?.home).toBe('epic=-;parts=-;kehikko=-')
+    expect(read.ok && read.value.sessions[C]?.home).toBe(':kehikot.opencode')
   })
 
   test('a conversation OpenCode never names in time is reported failed, in words, and runs on under its run’s id', async () => {

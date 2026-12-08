@@ -12,7 +12,7 @@ import { NOT_COVERED, probeServer, ticket, type Covered } from 'kehikot-module-p
 import { useKeepLast } from 'kehikot-agent-kit/page/keep-last'
 import { landOn, releaseGate, type Landed } from 'kehikot-agent-kit/page/land-on'
 
-import { typedByPerson } from '../../input.ts'
+import { typedByPerson } from 'kehikot-agent-kit/page/input'
 import type { Command, Elsewhere } from '../../live.ts'
 import type { Context } from '../../meter.ts'
 import type { Kehikko } from '../../place.ts'

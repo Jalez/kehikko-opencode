@@ -83,8 +83,10 @@ export const PREFERRED_PORT = 8130
  *
  * ## What is declared
  *
- * - **`reacts: ['parts']`**, **`scope: 'kehikko'`** (2.29.0): a session is kept for a place — this
- *   kehikko, the open epic and its picked parts.
+ * - **`partless`**, **modes `epic` and `project`** (2.29.0): a conversation is kept for its space —
+ *   the open space at any depth, the project itself being the root space — never the kehikko, and
+ *   picking sub-spaces makes no other place (protocol 2.133.0, the agent kit's `page/place`). The
+ *   same in every agent module.
  * - **`uses: ['activity:report']`** (1.5.0): the whole list of its sessions' states, for the Inbox;
  *   **`uses: ['events:emit']`, `emits: [NOTICES]`** for a host that does not answer the list.
  * - **`uses: ['steps:record']`** (protocol 2.124.0): a conversation started for a step adds each turn to
@@ -143,7 +145,8 @@ export const MANIFEST: Manifest = manifestSchema.parse({
   entry: '/app',
   /* What its content belongs to (protocol 2.29.0): one mode per scope, the default first. */
   modes: [
-    { id: 'opencode', label: 'OpenCode', scope: 'kehikko', scopeSays: 'the OpenCode sessions kept for this kehikko, at the open space' },
+    { id: 'opencode', label: 'OpenCode', scope: 'epic', scopeSays: 'the OpenCode sessions kept for the open space, at any depth' },
+    { id: 'opencode-project', label: 'OpenCode (project)', scope: 'project', scopeSays: 'the OpenCode sessions kept for the project itself, its root space' },
   ],
   mcp: {
     url: '/mcp',
@@ -154,7 +157,7 @@ export const MANIFEST: Manifest = manifestSchema.parse({
       + ' tell_finished says how a turn ends: done, a decision, or research.',
   },
   extensions: { emits: [NOTICES], consumes: [] },
-  reacts: ['parts'],
+  partless: 'A conversation belongs to the space it was started in, at any depth; picking sub-spaces does not make another place.',
   /* Another module may ask for one of a place's conversations to be shown (`view.goto { show }`,
      protocol 2.28.0): a work queue, going to the session that queued a run. See `showStep`. */
   shows: ['agent-session'],

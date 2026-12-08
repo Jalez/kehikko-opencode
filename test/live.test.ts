@@ -126,8 +126,8 @@ describe('the opening frame', () => {
     /* An all-digit key is a key; a string is never read as a number. */
     expect(place({ key: '12345678' })?.kehikko).toEqual({ key: '12345678' })
     /* Either way the place is filed under the space (protocol 2.133.0). */
-    expect(placeKey(place({ key: '12345678' })!)).toBe('epic=thesis;parts=-;kehikko=-')
-    expect(placeKey(place(12345678)!)).toBe('epic=thesis;parts=-;kehikko=-')
+    expect(placeKey(place({ key: '12345678' })!)).toBe('thesis:kehikot.opencode')
+    expect(placeKey(place(12345678)!)).toBe('thesis:kehikot.opencode')
     for (const not of ['4072c9e5', '3', 3.5, Number.MAX_SAFE_INTEGER + 1, {}, { key: 'Not A Key' }, { key: 'a' }, { key: 3 }, { id: '3' }, { key: '4072c9e5', id: 3 }, { key: 'x;kehikko=1' }, []]) {
       expect(place(not)).toBeNull()
     }
@@ -229,6 +229,7 @@ function world(options: { found?: string | null; able?: boolean; tells?: boolean
       return () => ids.shift() ?? PROGRAM.newId()
     })(),
     settled: async (projectPath, id) => (held.get(projectPath)?.some((one) => one.id === id) ? id : null),
+    topOf: async (projectPath, id) => (held.get(projectPath)?.some((one) => one.id === id) ? { id } : null),
     sessions: async (projectPath) => held.get(projectPath) ?? [],
     install: () => ({ ...PROGRAM.install({}), line: options.line ?? 'stand-in-installer' }),
     environment: () => ({ PATH: '/bin' }),
@@ -379,7 +380,7 @@ describe('opening a session', () => {
     await w.runs.open(ask(dir, A, keyed), new Watcher())
     const read = readPlaces(dir)
     expect(read.ok && read.value.places).toEqual({
-      'epic=thesis;parts=methods;kehikko=-': { epic: 'thesis', parts: ['methods'], kehikko: { key: '4072c9e5', id: 3, name: 'writing' }, sessions: [A], current: A, own: A },
+      'thesis/methods:kehikot.opencode': { epic: 'thesis', parts: ['methods'], kehikko: { key: '4072c9e5', id: 3, name: 'writing' }, sessions: [A], current: A, own: A },
     })
     /* The host renumbers it: the same place, the same session, and only the note changes. */
     w.ptys[0]!.ends(0)
@@ -389,8 +390,8 @@ describe('opening a session', () => {
     await again.runs.open(ask(dir, A, { ...keyed, kehikkoId: 28 }), new Watcher())
     expect(again.ptys[0]!.args).toEqual(['--session', A])
     const after = readPlaces(dir)
-    expect(after.ok && Object.keys(after.value.places)).toEqual(['epic=thesis;parts=methods;kehikko=-'])
-    expect(after.ok && after.value.places['epic=thesis;parts=methods;kehikko=-']?.kehikko).toEqual({ key: '4072c9e5', id: 28, name: 'writing' })
+    expect(after.ok && Object.keys(after.value.places)).toEqual(['thesis/methods:kehikot.opencode'])
+    expect(after.ok && after.value.places['thesis/methods:kehikot.opencode']?.kehikko).toEqual({ key: '4072c9e5', id: 28, name: 'writing' })
     /* The space swaps its kehikko: the same place, the same conversation, resumed. */
     again.ptys[0]!.ends(0)
     await settle()
@@ -399,8 +400,8 @@ describe('opening a session', () => {
     await swapped.runs.open(ask(dir, A, { ...keyed, kehikko: { key: 'narrow' }, kehikkoName: 'narrow', kehikkoId: 9 }), new Watcher())
     expect(swapped.ptys[0]!.args).toEqual(['--session', A])
     const moved = readPlaces(dir)
-    expect(moved.ok && Object.keys(moved.value.places)).toEqual(['epic=thesis;parts=methods;kehikko=-'])
-    expect(moved.ok && moved.value.places['epic=thesis;parts=methods;kehikko=-']?.sessions).toEqual([A])
+    expect(moved.ok && Object.keys(moved.value.places)).toEqual(['thesis/methods:kehikot.opencode'])
+    expect(moved.ok && moved.value.places['thesis/methods:kehikot.opencode']?.sessions).toEqual([A])
   })
 
   test('an id nothing knows — not running, not recorded, not the program’s — is refused, and nothing is started', async () => {

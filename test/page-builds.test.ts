@@ -40,10 +40,13 @@ describe('the page', () => {
        against this module's own protocol: a second copy would be a second mailbox. */
     const kit = modules.filter((id) => id.includes('/node_modules/kehikot-agent-kit/'))
     expect(kit.map((id) => id.split('/node_modules/kehikot-agent-kit/')[1]).sort()).toEqual([
+      'dist/page/answers.js',
       'dist/page/frames.js',
+      'dist/page/input.js',
       'dist/page/keep-last.js',
       'dist/page/land-on.js',
       'dist/page/let-go.js',
+      'dist/page/place.js',
       'dist/page/session-view.js',
       'dist/page/settle-size.js',
     ])

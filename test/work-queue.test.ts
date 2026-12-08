@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import type { ServiceProvider, WorkQueue } from 'kehikot-module-protocol'
 
 import { unguardedHook } from '../context.ts'
-import { WORK_QUEUE_FRESH_MS, WorkQueueLookup, readKeptWorkQueue, restartNote, unguardedSaid } from '../workQueue.ts'
+import { WORK_QUEUE_FRESH_MS, WorkQueueLookup, keptAt, readKeptWorkQueue, restartNote, unguardedSaid } from '../workQueue.ts'
 
 const scratch = mkdtempSync(join(tmpdir(), 'work-queue-'))
 afterAll(() => rmSync(scratch, { recursive: true, force: true }))
@@ -70,9 +70,9 @@ describe('the work queue the host names', () => {
 
   test('is kept on disk, for a process that starts while the host is away', async () => {
     const file = join(scratch, 'kept', 'work-queue.json')
-    await new WorkQueueLookup(async () => [provider()], file).fresh()
+    await new WorkQueueLookup(async () => [provider()], keptAt(file)).fresh()
     expect(readKeptWorkQueue(file)).toEqual(DESCRIPTOR)
-    const next = new WorkQueueLookup(async () => null, file)
+    const next = new WorkQueueLookup(async () => null, keptAt(file))
     expect(next.current()).toEqual(DESCRIPTOR)
     expect(await next.fresh()).toEqual(DESCRIPTOR)
   })
