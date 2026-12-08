@@ -1313,6 +1313,8 @@ export class Runs {
   private readonly recorder: TurnRecorder | null
   /** The runs started for a task (`startTask`), by their id and, once known, their conversation's: what `stop` may stop. */
   private readonly taskIds = new Set<string>()
+  /** Conversations that only read, by the program's id, from the moment it is known: a resume before the record holds the mark (it is written after the program is asked for the title) is held to reading all the same. */
+  private readonly readOnlyIds = new Set<string>()
   /** The guards the host last handed for each session token (protocol 2.61.0), for its shell commands. In memory: a restart asks again. */
   private readonly guardsKept = new Map<string, { at: number; guards: PlacedGuard[] }>()
   /** The work queue the host names (workQueue.ts): what a session is told about handing it heavy work, in its own words. */
@@ -2855,7 +2857,7 @@ export class Runs {
 
     const able = await this.program.supports(found.file)
     /* Protocol 2.126.0: a conversation that only reads is held to it on every start and resume, or not run at all. */
-    const prepare = asked.prepare === true || readsOnly(projectPath, settled)
+    const prepare = asked.prepare === true || readsOnly(projectPath, settled) || (!!settled && this.readOnlyIds.has(settled))
     if (prepare && (!able.reads || !this.program.readOnly)) return { code: CLOSED.failed, why: `This ${this.program.name} cannot be held to reading (it reads no session folder, or has no --agent), so the conversation that only reads was not run. Update ${this.program.name}.` }
     /* Asked to report only when this copy loads a plugin from a per-run folder and there is
        somewhere to report to. Otherwise the session has no state, and everything else is as it was. */
@@ -3092,6 +3094,7 @@ export class Runs {
     if (!run.settled) {
       run.settled = await this.program.settled(run.projectPath, run.id, run.startedAt)
       if (!run.settled) return
+      if (run.prepare) this.readOnlyIds.add(run.settled)
       for (const viewer of run.viewers) viewer.say({ exists: true, session: run.settled })
     }
     run.asked += 1

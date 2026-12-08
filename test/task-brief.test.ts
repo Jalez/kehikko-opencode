@@ -199,6 +199,8 @@ describe('a task whose program asks something before it takes the brief', () => 
     await until(() => m.heard().length > 0)
     m.runs.type(run, '\r')
     await until(() => m.reports.length > 0)
+    /* The report names the program's own id as soon as it is known; the run takes it a moment later. */
+    await until(() => run.settled !== null)
     expect(m.reports[0]).toMatchObject({ conversation: run.settled, outcome: 'started' })
     expect(run.settled).not.toBeNull()
     await quietly(800)
