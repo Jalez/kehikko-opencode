@@ -2456,7 +2456,7 @@ describe('a conversation’s place, on every Kehikot door (protocol 2.4.0)', () 
       notes: { type: 'remote', url: `http://127.0.0.1:4600/mcp?kehikot-place=${run.token}`, enabled: true, oauth: false },
     })
     /* Before OpenCode has recorded it, the place it was started at. */
-    expect(w.runs.placeOf(run.token!, dir)).toEqual({ conversation: B, epic: 'thesis', parts: ['methods'], kehikko: 'k1a2b3c4' })
+    expect(w.runs.placeOf(run.token!, dir)).toEqual({ conversation: B, epic: 'thesis', parts: ['methods'], kehikko: 'k1a2b3c4', space: ['thesis', 'methods'] })
     /* Once it exists it is born here: its home, this place's own, and its token. */
     w.records(dir, B, 'tighten the methods')
     w.later(5_000)
@@ -2468,8 +2468,31 @@ describe('a conversation’s place, on every Kehikot door (protocol 2.4.0)', () 
     w.ptys[0]!.ends(0)
     await settle()
     /* With nothing running, the record answers. */
-    expect(w.runs.placeOf(run.token!, dir)).toEqual({ conversation: B, epic: 'thesis', parts: ['methods'], kehikko: 'k1a2b3c4' })
+    expect(w.runs.placeOf(run.token!, dir)).toEqual({ conversation: B, epic: 'thesis', parts: ['methods'], kehikko: 'k1a2b3c4', space: ['thesis', 'methods'] })
     expect(w.runs.placeOf('x'.repeat(40), dir)).toBeNull()
+  })
+
+  test('the place a token names is its whole space path, the same at every depth: Root, depth 1 and depth 4', async () => {
+    const depths: { epic: string | null; parts: string[]; space: string[] }[] = [
+      { epic: null, parts: [], space: [] },
+      { epic: 'thesis', parts: [], space: ['thesis'] },
+      { epic: 'thesis', parts: ['methods'], space: ['thesis', 'methods', 'errors', 'retries'] },
+    ]
+    for (const { epic, parts, space } of depths) {
+      const place: NamedPlace = { epic, parts, space: space.map((id) => ({ id })), kehikko: { key: 'k1a2b3c4' }, kehikkoName: 'writing' }
+      const want = { epic, parts, kehikko: 'k1a2b3c4', space }
+      /* Started there: the run's place, before its program has recorded it. */
+      const dir = project()
+      const w = world({ configures: true, doors: doors([]), configBase: project() })
+      const run = (await w.runs.open(ask(dir, null, place), new Watcher())) as Run
+      expect(w.runs.placeOf(run.token!, dir)).toEqual({ conversation: B, ...want })
+      /* Recorded there with nothing running: the record answers the same. */
+      const kept = project()
+      assign(kept, place, A)
+      const token = tokenFor(kept, A, freshToken)!
+      expect(w.runs.placeOf(token, kept)).toEqual({ conversation: A, ...want })
+      expect(recordedPlaceResult.parse(await w.runs.recordedPlace(token, kept)).place?.conversation).toBe(A)
+    }
   })
 
   test('a resumed conversation keeps its token, and is answered from where it BELONGS, not where it was opened', async () => {
@@ -3125,7 +3148,7 @@ describe('a session started here knows its place and its kehikko’s modules, an
       await settle()
       await w.runs.context('SessionStart', B, token)
       const bare = recordedPlaceResult.parse(await w.runs.recordedPlace(token, dir))
-      expect(bare.place).toEqual({ conversation: B, epic: 'thesis', parts: ['methods'], kehikko: 'k1a2b3c4' })
+      expect(bare.place).toEqual({ conversation: B, epic: 'thesis', parts: ['methods'], kehikko: 'k1a2b3c4', space: ['thesis', 'methods'] })
       const facts = async () => recordedPlaceResult.parse(await w.runs.recordedPlace(token, dir, true)).place!.facts!
       const state = (to: string) => { w.runs.standing = () => ({ state: to, why: '' }) as ReturnType<Runs['standing']> }
       state('busy')
@@ -3198,7 +3221,7 @@ describe('a session started here knows its place and its kehikko’s modules, an
       const dir = project()
       assign(dir, KEYED, A)
       const token = tokenFor(dir, A, freshToken)!
-      expect(await recordedPlaceOf(token, dir)).toEqual({ ok: true, place: { conversation: A, epic: 'thesis', parts: ['methods'], kehikko: 'k1a2b3c4' } })
+      expect(await recordedPlaceOf(token, dir)).toEqual({ ok: true, place: { conversation: A, epic: 'thesis', parts: ['methods'], kehikko: 'k1a2b3c4', space: ['thesis', 'methods'] } })
       expect(await recordedPlaceOf(token, dir, '0')).not.toHaveProperty('place.facts')
       const asked = recordedPlaceResult.parse(await recordedPlaceOf(token, dir, '1'))
       expect(asked.place).toMatchObject({ conversation: A, facts: { running: false } })
@@ -3710,6 +3733,32 @@ describe('Compact and Clear: only at the prompt, only on a press', () => {
     expect(told.at(-1)).toBeNull()
     w.runs.told(dir, { key: placeKey(HERE), session: A })
     expect(told.at(-1)).toEqual({ key: placeKey(HERE), session: A })
+  })
+
+  test('after /clear and the run’s end, its token still names the conversation it was on, as its Inbox items did', async () => {
+    const dir = project()
+    const base = project()
+    const w = world({ configures: true, doors: async () => [], configBase: base })
+    w.records(dir, A, 'before the clear')
+    /* Kept at its place with its token, as a conversation resumed there is. */
+    assign(dir, HERE, A)
+    const run = await w.runs.open(ask(dir, A), new Watcher())
+    if (!isRun(run) || !run.token) throw new Error('not opened with a token')
+    await settle()
+    const before = readPlaces(dir)
+    expect(before.ok && before.value.sessions[A]?.token).toBe(run.token)
+    w.records(dir, C2, '')
+    await w.runs.context('SessionStart', C2, run.token)
+    expect(run.settled).toBe(C2)
+    expect(w.runs.placeOf(run.token, dir)?.conversation).toBe(C2)
+    w.ptys[0]!.ends(0)
+    await settle()
+    expect(run.ended).toBe(true)
+    /* Ended, the record answers: the token went with the process to C2, and A gave it up (one token, one conversation). */
+    expect(w.runs.placeOf(run.token, dir)?.conversation).toBe(C2)
+    const read = readPlaces(dir)
+    expect(read.ok && read.value.sessions[A]?.token).toBeUndefined()
+    expect(read.ok && read.value.sessions[C2]?.token).toBe(run.token)
   })
 
   test('after /clear, the conversation the run is on now is the running one; the one it left is not', async () => {

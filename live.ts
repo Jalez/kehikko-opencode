@@ -10,6 +10,7 @@ import { WAITING, placeName as kitPlaceName, saidName } from './names.ts'
 import { CLOSED_ORPHANED, ORPHANED, type Top } from 'kehikot-agent-kit/serve/top'
 import { inFolders, resumeFolder, startFolder } from 'kehikot-agent-kit/serve/folder'
 import { liveState } from 'kehikot-agent-kit/serve/live'
+import { placeAnswer } from 'kehikot-agent-kit/page/place'
 import { activityPlace, needsYouDetail, needsYouQuestion, type Waiting } from 'kehikot-agent-kit/serve/needs-you'
 import { checkFolder } from './runFolder.ts'
 import { PROJECT_ID, projectFile, readProjectFile } from 'kehikot-module-protocol'
@@ -26,7 +27,7 @@ import { isKehikkoKey, kehikkoOf, placeKey, readPlaceKey, sortedParts, spaceOf, 
 import { readSpace, type SpaceStep } from './spaces.ts'
 import { PERSON_FRAME, cutOffs, cutOffWords, lastPrompt, midTurn, type CutOff } from './cutoff.ts'
 import { LABEL_CHARS, PROGRAM, WORDS, headOf, home, learnSession, learnedSession, recordFile, type Active, type ActiveStatus, type Program, type Running, type State } from './program.ts'
-import { PLACE_TOKEN, recordedFolder, assign, attach, born, readsOnly, byToken, follow, homeOf, isDetached, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readSettings, recordedIds, sighted, stayDetached, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
+import { PLACE_TOKEN, recordedFolder, assign, attach, born, readsOnly, byToken, follow, homeOf, isDetached, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readSettings, recordedIds, sighted, stayDetached, passToken, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
 import { decisionReply, endReply, type AnswerWay, type Standing } from 'kehikot-agent-kit/serve/told'
 import { readKeptGuards, writeKeptGuards } from './restarted.ts'
 import { removeKit, sessionKit, sweepKits, writeUnguarded } from './skills.ts'
@@ -775,6 +776,8 @@ export interface RecordedPlace {
   parts: string[]
   /** The kehikko's key; null for a place with none, or filed under an older host's row number. */
   kehikko: string | null
+  /** The whole space path by ids, root first (`[]` is Root): at every depth, never cut to its depth-2 ancestor (the kit's `placeAnswer`). */
+  space: string[]
   /** The step it was started for (protocol 2.124.0): a hint the host checks against its own record of the start. Absent for none. */
   step?: TaskStep
 }
@@ -2713,7 +2716,7 @@ export class Runs {
       /* The step it was started for (protocol 2.124.0), as the record keeps it, or the task's run before the record has it. */
       const entry = recorded && Object.hasOwn(recorded.sessions, conversation) ? recorded.sessions[conversation] : undefined
       const step = entry?.step ?? (run && (run.settled ?? run.id) === conversation ? run.step : undefined)
-      return { conversation, epic: place.epic, parts: place.parts, kehikko: place.kehikko && 'key' in place.kehikko ? place.kehikko.key : null, ...(step ? { step } : {}) }
+      return { ...placeAnswer(conversation, place), ...(step ? { step } : {}) }
     }
     if (run) {
       const conversation = run.settled ?? run.id
@@ -2910,6 +2913,11 @@ export class Runs {
     if (run.at && !(kept.ok && isDetached(kept.value, now))) {
       const written = attach(run.projectPath, run.at, now, { label: known?.label, lastActive: known?.lastActive })
       if (!written.ok) this.log(`opencode: ${written.error}`)
+    }
+    /* Switched: the token is the process's, and goes with it to the conversation it is on now (`passToken`). */
+    if (!continued) {
+      const passed = passToken(run.projectPath, was, now)
+      if (!passed.ok) this.log(`opencode: ${passed.error}`)
     }
     for (const viewer of run.viewers) viewer.say({ exists: true, session: now, label: run.label })
     this.changed()
