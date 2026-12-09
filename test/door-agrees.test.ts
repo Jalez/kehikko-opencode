@@ -125,8 +125,11 @@ describe('the notes say what the door has', () => {
 })
 
 describe('one conversation cannot act as another', () => {
-  test('a call sends the host only the token on its own door’s URL, whatever its arguments say', async () => {
-    const said = await called(tokened(), 'send_message', { body: 'hi', token: OTHER, session: 'someone-else', from: { session: 'x' } })
+  test('a call sends the host only the token on its own door’s URL; an argument it does not take is refused and nothing is sent (protocol 2.139.0)', async () => {
+    const refused = await called(tokened(), 'send_message', { body: 'hi', token: OTHER, session: 'someone-else', from: { session: 'x' } })
+    expect(refused?.isError).toBe(true)
+    expect(asked).toEqual([])
+    const said = await called(tokened(), 'send_message', { body: 'hi' })
     expect(said?.content?.[0]?.text).toBe('Sent (message #9).')
     expect(asked.at(-1)).toEqual({ method: 'messages.send', params: { token: TOKEN, body: 'hi' } })
   })
