@@ -25,7 +25,7 @@ export const PLACE_TOKEN = /^[A-Za-z0-9_-]{22,64}$/
  *     {
  *       "version": 1,
  *       "places": {
- *         "epic=thesis;parts=methods+results;kehikko=key:4072c9e5": {
+ *         "thesis/methods:kehikot.opencode": {
  *           "epic": "thesis",
  *           "parts": ["methods", "results"],
  *           "kehikko": { "key": "4072c9e5", "id": 3, "name": "writing" },
@@ -40,15 +40,13 @@ export const PLACE_TOKEN = /^[A-Za-z0-9_-]{22,64}$/
  *
  * ## What is in it, and why each thing
  *
- * - **The key** is `placeKey`: ids only, parts sorted, the kehikko by its
- *   stable `key`. It is what is looked up.
- * - **The names beside it** (`epic`, `parts`, the kehikko's `name`) are for a
- *   person reading the file and for the list an agent is given. Never compared
- *   — with the one exception of `rekey` below, which reads a kehikko's name
- *   once, to bring an older file across.
- * - **The kehikko's `id`** beside a `key` is the row number the host last
- *   called it by: a note for a person lining this file up with a host's
- *   database, nothing more. It is never compared and never looked up.
+ * - **The key** is `placeKey`: the space's instance key (protocol 2.133.0,
+ *   `billing/sign-in:kehikot.opencode`, `:kehikot.opencode` for the root), at any
+ *   depth, never the kehikko. It is what is looked up.
+ * - **The names beside it** (`epic`, `parts`, the kehikko it was last on, by
+ *   key or row number, and its `name`) are for a person reading the file, for
+ *   the list an agent is given and for what a conversation is told of its
+ *   place. Never compared.
  * - **A session's `label` and `lastActive`** are what OpenCode's own record
  *   said the last time this module looked, so the list can be drawn from this
  *   file alone — for a session whose transcript has since been cleaned away,
@@ -74,22 +72,18 @@ export const PLACE_TOKEN = /^[A-Za-z0-9_-]{22,64}$/
  * for every other place in the project. A rename changes nothing at all, since
  * a rename does not change a key.
  *
- * ## The kehikko by its key, and files written before there was one
+ * ## A place is its space's, and files written before
  *
- * A host renumbers a kehikko whenever its project is removed and added again,
- * and numbers it afresh on another machine: the `id` in `context.kehikko` is
- * a row in that host's database. Protocol 1.1.0 carries the kehikko's `key`
- * beside it — the one the host keeps in the project's own
- * `.kehikot/host/kehikot.json` (`.kehikot/kehikko/` before protocol 2.2.0) — and that is what a place is filed under
- * (`kehikko=key:4072c9e5`). A host that sends no key leaves the id, and a
- * place filed under it (`kehikko=3`) is as fragile as it always was.
- *
- * Entries written under an id are brought across by `rekey`, once, the first
- * time a host names a kehikko by key: see there for the rule, which matches
- * by the kehikko's NAME because that is the only thing in an old entry that
- * still means what it meant. Reading never does this. `readPlaces` returns
- * what the file says; only `rekey` moves an entry, and it is a write like any
- * other.
+ * A conversation is the space's, not the kehikko's (protocol 2.133.0): a space
+ * that swaps its kehikko finds the same conversations, its own and the one last
+ * open, at every depth of the space tree. Older releases filed a place under its
+ * epic, its parts and its kehikko (`epic=a;parts=b;kehikko=3`, `…;kehikko=key:4072c9e5`,
+ * `…;kehikko=-`). Those entries are found lazily (`foldPlaces`, the agent kit's): read, every
+ * older entry of a space with no entry of its own makes one — the sessions of
+ * all of them, the most recently active entry's first, its current and own
+ * conversation kept. The older entries stay in the file untouched (`filed`),
+ * written back beside the space's, so nothing is lost and an older release
+ * still reads them. Once the space has its own entry they are not folded again.
  *
  * ## What travels with the project, and what does not
  *
@@ -281,7 +275,7 @@ export interface NamedPlace extends Place {
    * words (see `Notice` in live.ts).
    */
   partNames?: string[]
-  /** The space the host said the place is (`context.space`, root first). Never stored, never compared: carried to name the place as a space. */
+  /** The space the host said the place is (`context.space`, root first): what it is filed under, by its ids, and named by. */
   space?: SpaceStep[]
 }
 
@@ -694,6 +688,7 @@ function describe(places: Places, id: string, about: { label?: string; lastActiv
     ...(was?.background ? { background: was.background } : {}),
     ...(was?.working ? { working: was.working } : {}),
     ...(was?.looked ? { looked: was.looked } : {}),
+    ...restartOf(was),
     ...(was?.stated ? { stated: was.stated } : {}),
     ...(was?.resumed ? { resumed: was.resumed } : {}),
     ...(was?.cutOff ? { cutOff: was.cutOff } : {}),
@@ -701,7 +696,6 @@ function describe(places: Places, id: string, about: { label?: string; lastActiv
     ...(was?.step ? { step: was.step } : {}),
     ...(was?.prepare ? { prepare: true as const } : {}),
     ...(was?.folder ? { folder: was.folder } : {}),
-    ...restartOf(was),
   }
 }
 
@@ -748,22 +742,25 @@ const FILES: TextFiles = {
 /** A project's settings for this module, the defaults where the file says nothing (`settingsOf`). */
 export function readSettings(projectPath: string | null | undefined): Settings {
   const file = fileFor(projectPath, false, SETTINGS)
-  if (!file.ok || !existsSync(file.value)) return { ...DEFAULTS }
+  if (!file.ok || !existsSync(file.value)) return { ...DEFAULTS, folders: [] }
   try {
     return settingsOf(JSON.parse(readFileSync(file.value, 'utf8')))
   } catch {
-    return { ...DEFAULTS }
+    return { ...DEFAULTS, folders: [] }
   }
 }
 
-/** Write a project's settings, whole. A person's press — in the page, or the host's Settings with its pass — is the only caller. */
-export function writeSettings(projectPath: string | null | undefined, settings: Settings): Result<Settings> {
+/**
+ * Write a project's settings, whole: a key not given is kept as the file says it. A person's press — in the page, or
+ * the host's Settings with its pass — is the only caller.
+ */
+export function writeSettings(projectPath: string | null | undefined, settings: Partial<Settings>): Result<Settings> {
   const file = fileFor(projectPath, true, SETTINGS)
   if (!file.ok) return file
-  const value = settingsOf(settings)
+  const whole = settingsOf({ ...readSettings(projectPath), ...settings })
   /* A press that changes nothing writes nothing. */
-  writeWhenChanged(FILES, file.value, `${JSON.stringify(value, null, 2)}\n`)
-  return { ok: true, value }
+  writeWhenChanged(FILES, file.value, `${JSON.stringify(whole, null, 2)}\n`)
+  return { ok: true, value: whole }
 }
 
 /** How the record is read and written: as every file here (`FILES`), with the `.gitignore` put beside it first. */
@@ -887,6 +884,8 @@ function tidy(raw: unknown): Places {
         background?: unknown
         working?: unknown
         looked?: unknown
+        turned?: unknown
+        resumeLine?: unknown
         stated?: { state?: unknown; since?: unknown }
         resumed?: { at?: unknown; told?: unknown }
         cutOff?: { through?: unknown; open?: unknown }
@@ -894,8 +893,6 @@ function tidy(raw: unknown): Places {
         step?: unknown
         prepare?: unknown
         folder?: unknown
-        turned?: unknown
-        resumeLine?: unknown
       }
       const via = entry.seen?.via
       const cut = cutOffOf(entry.cutOff)
@@ -912,6 +909,7 @@ function tidy(raw: unknown): Places {
         ...(entry.background === true ? { background: true as const } : {}),
         ...(typeof entry.working === 'string' ? { working: entry.working } : {}),
         ...(typeof entry.looked === 'string' ? { looked: entry.looked } : {}),
+        ...restartOf(entry),
         ...((entry.stated?.state === 'working' || entry.stated?.state === 'needs-you' || entry.stated?.state === 'finished') &&
         typeof entry.stated.since === 'number' && Number.isSafeInteger(entry.stated.since) && entry.stated.since >= 0
           ? { stated: { state: entry.stated.state, since: entry.stated.since } }
@@ -922,7 +920,6 @@ function tidy(raw: unknown): Places {
         ...(stepOf(entry.step) ? { step: stepOf(entry.step)! } : {}),
         ...(entry.prepare === true ? { prepare: true as const } : {}),
         ...folderOf(entry),
-        ...restartOf(entry),
       }
     }
   }
