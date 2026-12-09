@@ -46,10 +46,15 @@ describe('the page', () => {
       'dist/page/keep-last.js',
       'dist/page/land-on.js',
       'dist/page/let-go.js',
+      'dist/page/no-conversation.js',
       'dist/page/place.js',
       'dist/page/session-view.js',
       'dist/page/settle-size.js',
+      'dist/page/told.js',
     ])
     expect(modules.filter((id) => id.endsWith('/kehikot-module-protocol/dist/client/mailbox.js')).length).toBe(1)
+    /* The kit's components carry their own classes (`@source` in index.css): the told panel's are in the stylesheet. */
+    const css = outputs.flatMap((one) => one.output.flatMap((chunk) => (chunk.type === 'asset' && chunk.fileName.endsWith('.css') ? [String(chunk.source)] : []))).join('\n')
+    for (const name of ['z-20', 'whitespace-pre-wrap', 'leading-snug']) expect([name, css.includes(`.${name}`)]).toEqual([name, true])
   }, 60_000)
 })
