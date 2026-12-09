@@ -434,6 +434,26 @@ export function stayDetached(projectPath: string | null | undefined, from: strin
   })
 }
 
+/**
+ * The token goes with the process: a conversation switched to under a running one (`/clear`, `/resume` of
+ * another) takes the token of the one it left, unless it has its own, so the place a token names after the
+ * run ends is the conversation it ran last — the one its Inbox items named. One token, one conversation:
+ * `from` gives it up. Carried on (`follow`) and disconnected (`stayDetached`) hand it over the same way.
+ * Nothing is written when there is nothing to hand.
+ */
+export function passToken(projectPath: string | null | undefined, from: string, to: string): Result<Places> {
+  const read = readPlaces(projectPath)
+  if (!read.ok) return read
+  const sessions = read.value.sessions
+  const was = Object.hasOwn(sessions, from) ? sessions[from] : undefined
+  const now = Object.hasOwn(sessions, to) ? sessions[to] : undefined
+  if (from === to || !was?.token || !now || now.token) return read
+  return change(projectPath, (places) => {
+    places.sessions[to]!.token = places.sessions[from]!.token
+    delete places.sessions[from]!.token
+  })
+}
+
 /* ------------------------------------------------------------------------ *
  * Where a conversation belongs, and a place's own
  * ------------------------------------------------------------------------ */
