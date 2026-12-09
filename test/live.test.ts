@@ -3740,9 +3740,13 @@ describe('Compact and Clear: only at the prompt, only on a press', () => {
     const base = project()
     const w = world({ configures: true, doors: async () => [], configBase: base })
     w.records(dir, A, 'before the clear')
+    /* Kept at its place with its token, as a conversation resumed there is. */
+    assign(dir, HERE, A)
     const run = await w.runs.open(ask(dir, A), new Watcher())
     if (!isRun(run) || !run.token) throw new Error('not opened with a token')
     await settle()
+    const before = readPlaces(dir)
+    expect(before.ok && before.value.sessions[A]?.token).toBe(run.token)
     w.records(dir, C2, '')
     await w.runs.context('SessionStart', C2, run.token)
     expect(run.settled).toBe(C2)
