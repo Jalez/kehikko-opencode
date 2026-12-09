@@ -174,7 +174,8 @@ export const MANIFEST: Manifest = manifestSchema.parse({
   declares: {
     protocol: `>=${PROTOCOL} <${PROTOCOL + 1}`,
     uses: ['events:emit', 'activity:report', 'agents:message', 'view:expand', 'state:keep', 'services:read', 'steps:record', 'spaces:read'],
-    agentSessions: { loadsSkills: true, installsSkills: true },
+    /* skillPrefix (protocol 2.149.0): a person runs a skill in OpenCode as `/name`, so an empty module says that command. */
+    agentSessions: { loadsSkills: true, installsSkills: true, skillPrefix: '/' },
     storage: true,
     prompt: false,
     settings: SETTINGS,

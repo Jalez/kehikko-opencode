@@ -190,7 +190,7 @@ describe('the door: only Kehikot’s own server', () => {
   }) as unknown as typeof fetch
   const post = (path: string, body: unknown, headers: Record<string, string>) => {
     const request = new Request(`http://127.0.0.1:4110${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) })
-    return { request, info: { asker: 'program' as const, url: new URL(request.url), ticket: null } }
+    return { request, info: { asker: 'program' as const, url: new URL(request.url), ticket: null, secret: true, session: true } }
   }
   const HOST = { 'x-kehikot-caller': 'kehikko', 'x-kehikot-pass': PASS }
 
@@ -234,9 +234,9 @@ describe('the door: only Kehikot’s own server', () => {
     const { given } = needs([])
     const door = hostDoor(() => given, { env, fetch: minting(true) })
     const other = new Request('http://127.0.0.1:4110/api/place', { method: 'GET' })
-    expect(await door(other, { asker: 'page', url: new URL(other.url), ticket: null })).toBeUndefined()
+    expect(await door(other, { asker: 'page', url: new URL(other.url), ticket: null, secret: true, session: true })).toBeUndefined()
     const get = new Request(`http://127.0.0.1:4110${FIND_PATH}`, { method: 'GET' })
-    expect((await door(get, { asker: 'page', url: new URL(get.url), ticket: null }))?.status).toBe(405)
+    expect((await door(get, { asker: 'page', url: new URL(get.url), ticket: null, secret: true, session: true }))?.status).toBe(405)
   })
 })
 
