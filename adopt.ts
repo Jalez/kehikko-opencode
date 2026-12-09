@@ -21,6 +21,7 @@ import { startFolder } from 'kehikot-agent-kit/serve/folder'
 import { freshToken } from './doorConfig.ts'
 import { checkFolder } from './runFolder.ts'
 import { ID } from './manifest.ts'
+import { conversationPlace, placeOfConversation } from 'kehikot-agent-kit/page/place'
 import { placeKey } from './place.ts'
 import type { Program } from './program.ts'
 import { assign, disconnect, homeOf, placeAt, projectRoot, readPlaces, recordedIds, tokenFor, type NamedPlace, type Places } from './record.ts'
@@ -97,14 +98,14 @@ export interface AdoptNeeds {
  * Places, as the record keeps them and as the protocol says them
  * ------------------------------------------------------------------------ */
 
-/** The protocol's place as this module files it. Null is the project itself, no epic. */
-export function namedPlace(place: ConversationPlace | null): NamedPlace {
-  if (!place) return { epic: null, parts: [], kehikko: null }
-  return { epic: place.epic, parts: [...place.parts], kehikko: place.kehikko ? { key: place.kehikko } : null }
-}
+/*
+ * Both ways are the kit's (`placeOfConversation`, `conversationPlace`): the WHOLE space path at every depth, so a
+ * place below depth 2 is filed and said in its own space, never at its depth-2 ancestor. Null asked for is the
+ * project itself, Root.
+ */
 
 /** The key a protocol place is filed under; null for no place. */
-const keyOf = (place: ConversationPlace | null): string | null => (place ? placeKey(namedPlace(place)) : null)
+const keyOf = (place: ConversationPlace | null): string | null => (place ? placeKey(placeOfConversation(place)) : null)
 
 /**
  * Where the record files a conversation now, as the protocol says a place. A place an older host
@@ -116,7 +117,7 @@ export function placeNow(places: Places, session: string): { key: string | null;
   /* The kehikko said is the one written beside the space's key (protocol 2.133.0 files by the space). */
   const read = key ? placeAt(places, key) : null
   if (!key || !read) return { key: null, place: null }
-  return { key, place: { epic: read.epic, parts: read.parts, kehikko: read.kehikko && 'key' in read.kehikko ? read.kehikko.key : null } }
+  return { key, place: conversationPlace(read) }
 }
 
 /* ------------------------------------------------------------------------ *
@@ -228,14 +229,15 @@ export async function bring(asked: { project: string; session: string; to: Conve
     needs.told(project)
     return result('brought', { resumed })
   }
-  const place = namedPlace(asked.to)
+  const place = placeOfConversation(asked.to)
   const written = assign(project, place, session)
   if (!written.ok) return result('declined', { why: written.error })
   /* Its token, so the doors of a session this module gives them to know its place now (as `/kehikot-here`). */
   tokenFor(project, session, freshToken)
   const resumed = needs.rehome(session, place)
   needs.told(project, { key: placeKey(place), session })
-  return result('brought', { place: asked.to, resumed })
+  /* Where it was brought: the place asked for, its kehikko and its whole space included. */
+  return result('brought', { place: conversationPlace(place), resumed })
 }
 
 /* ------------------------------------------------------------------------ *
@@ -260,7 +262,7 @@ export async function start(asked: { project: string; brief: string; place: Conv
   return acceptTask(
     id,
     async () => {
-      const started = await needs.start(root.value, namedPlace(asked.place), asked.brief, asked.title, id, asked.step, asked.prepare === true, where.folder)
+      const started = await needs.start(root.value, placeOfConversation(asked.place), asked.brief, asked.title, id, asked.step, asked.prepare === true, where.folder)
       return started.ok ? { ok: true, conversation: started.session } : { ok: false, why: started.why.slice(0, LIMITS.REASON) }
     },
     { module: ID, ...needs.report, log: needs.report?.log ?? ((line) => console.log(`opencode: ${line}`)) },
