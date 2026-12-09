@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { BRING_PATH, FIND_PATH, START_PATH, STOP_PATH, bring, find, hostDoor, mentionIn, type AdoptNeeds } from '../adopt.ts'
 import { MANIFEST } from '../manifest.ts'
 import { Runs, headless, type Pty } from '../live.ts'
-import { placeKey } from '../place.ts'
+import { placeKey, spaceOf } from '../place.ts'
 import { PROGRAM, readPs, type Program, type Recorded } from '../program.ts'
 import { assign, ignore, readPlaces, sighted, type NamedPlace } from '../record.ts'
 
@@ -114,7 +114,7 @@ describe('bring: a compare-and-set of one conversation’s place', () => {
     const dir = project()
     const { given, told } = needs([rec(A, 'x', 1)])
     const said = conversationsBringResult.parse(await bring({ project: dir, session: A, to: THERE, from: null }, given))
-    expect(said).toEqual({ outcome: 'brought', place: THERE, resumed: false, why: '' })
+    expect(said).toEqual({ outcome: 'brought', place: { ...THERE, space: ['thesis', 'methods'] }, resumed: false, why: '' })
     const read = readPlaces(dir)
     expect(read.ok && read.value.sessions[A]?.home).toBe(placeKey(named(THERE)))
     /* Its token, as `/kehikot-here` gives one. */
@@ -155,7 +155,31 @@ describe('bring: a compare-and-set of one conversation’s place', () => {
     const dir = project()
     const { given, rehomed } = needs([rec(A, 'x', 1)], { held: [A] })
     expect(await bring({ project: dir, session: A, to: THERE, from: null }, given)).toMatchObject({ outcome: 'brought', resumed: true })
-    expect(rehomed).toEqual([{ session: A, place: named(THERE) }])
+    expect(rehomed).toEqual([{ session: A, place: { ...named(THERE), space: [{ id: 'thesis' }, { id: 'methods' }] } }])
+  })
+
+  test('the whole space path, the same at every depth: Root, depth 1 and depth 4 are brought, found and taken back there', async () => {
+    const depths = [
+      { epic: null, parts: [], kehikko: KEY },
+      { epic: 'thesis', parts: [], kehikko: KEY, space: ['thesis'] },
+      { epic: 'thesis', parts: ['methods'], kehikko: KEY, space: ['thesis', 'methods', 'errors', 'retries'] },
+    ]
+    for (const place of depths) {
+      const space = place.space ?? []
+      const dir = project()
+      const { given, rehomed } = needs([rec(A, 'review !4721', 1, { folder: dir })], { held: [A] })
+      /* Brought there: filed under that space's own key, never its depth-2 ancestor's, and said back as that place. */
+      expect(conversationsBringResult.parse(await bring({ project: dir, session: A, to: place, from: null }, given))).toEqual({ outcome: 'brought', place, resumed: true, why: '' })
+      const read = readPlaces(dir)
+      expect(read.ok && read.value.sessions[A]?.home).toBe(placeKey({ epic: place.epic, parts: place.parts, space }))
+      expect(rehomed.map((one) => one.place && spaceOf(one.place))).toEqual([space])
+      /* Found there. */
+      const found = await find({ project: dir, refs: ['!4721'] }, given)
+      expect(found.map((one) => one.place)).toEqual([place])
+      expect(conversationsFindResult.safeParse({ conversations: found }).success).toBe(true)
+      /* Taken back from there, by the same place: the compare-and-set matches at every depth. */
+      expect(await bring({ project: dir, session: A, to: null, from: place }, given)).toMatchObject({ outcome: 'brought', place: null })
+    }
   })
 
   test('the handle `start` answered stands for the conversation it started', async () => {
@@ -227,7 +251,7 @@ describe('the door: only Kehikot’s own server', () => {
     expect(accepted).toMatchObject({ outcome: 'started', why: '', pending: true })
     expect(PROGRAM.isId(accepted.session!) || /^[0-9a-f-]{36}$/.test(accepted.session!)).toBe(true)
     while (!started.length) await new Promise((done) => setTimeout(done, 5))
-    expect(started).toEqual([{ projectPath: dir, place: named(THERE), brief: 'Adopt !7', title: 'Adopt' }])
+    expect(started).toEqual([{ projectPath: dir, place: { ...named(THERE), space: [{ id: 'thesis' }, { id: 'methods' }] }, brief: 'Adopt !7', title: 'Adopt' }])
   })
 
   test('other paths are not this door’s, and a GET is refused', async () => {
