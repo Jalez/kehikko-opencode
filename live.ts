@@ -10,6 +10,7 @@ import { WAITING, placeName as kitPlaceName, saidName } from './names.ts'
 import { CLOSED_ORPHANED, ORPHANED, type Top } from 'kehikot-agent-kit/serve/top'
 import { inFolders, resumeFolder, startFolder } from 'kehikot-agent-kit/serve/folder'
 import { liveState } from 'kehikot-agent-kit/serve/live'
+import { hadTurn } from 'kehikot-agent-kit/record/restart'
 import { placeAnswer } from 'kehikot-agent-kit/page/place'
 import { activityPlace, needsYouDetail, needsYouQuestion, type Waiting } from 'kehikot-agent-kit/serve/needs-you'
 import { checkFolder } from './runFolder.ts'
@@ -1100,7 +1101,8 @@ export function waitingOf(event: string, said: { get(name: string): string | nul
   return { permission: { tool: word('tool'), command: word('command') || null } }
 }
 
-export const hadTurn = (run: Pick<Run, 'turned' | 'settled'>): boolean => run.turned || run.settled !== null
+/** Whether a conversation has had a turn: heard working or finishing, or recorded by the program (the kit's `record/restart`). */
+export { hadTurn }
 
 /**
  * Whether a session that says it is waiting (`needs-you`) needs the person: it has had a turn — the

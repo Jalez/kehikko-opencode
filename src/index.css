@@ -1,5 +1,8 @@
 @import 'tailwindcss';
 
+/* The agent kit's page components (`kehikot-agent-kit/page/…`) carry their own classes, and Tailwind skips node_modules unless told. */
+@source '../node_modules/kehikot-agent-kit/dist';
+
 /*
  * shadcn's tokens at shadcn's names, neutral, in two palettes. The host's theme
  * arrives in the context and the protocol's `useHost` sets `.dark` or `.light` on
