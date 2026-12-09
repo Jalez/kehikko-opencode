@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, utimesSync, writeFileSync, statSync } from 'node:fs'
 import { createServer, request as httpRequest, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -448,11 +448,15 @@ describe('what the plugin says, and to whom', () => {
       const dead = await deadPort()
       const kit = kitAt({ origin: `http://127.0.0.1:${dead}` })
       writeFileSync(join(kit, 'away'), '')
+      /* Marked once; while the mark stands it is not written again (an antivirus scans every file written). */
+      const marked = new Date(Math.floor(Date.now() / 1000) * 1000 - 60_000)
+      utimesSync(join(kit, 'away'), marked, marked)
       const hooks = await plugin({ kit, env: env({ KEHIKOT_GUARD_WAIT: '20' }), guardEvery: 50 })
       const { input, output } = call('bun test')
       const began = Date.now()
       await hooks['tool.execute.before'](input, output)
       expect(Date.now() - began).toBeLessThan(1000)
+      expect(statSync(join(kit, 'away')).mtimeMs).toBe(marked.getTime())
       const result = { title: 't', output: 'ok', metadata: {} }
       await hooks['tool.execute.after'](input, result)
       expect(result.output).toContain('ran without the guards')

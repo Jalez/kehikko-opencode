@@ -10,6 +10,7 @@ import { ID } from './manifest.ts'
 import type { SpaceStep } from './spaces.ts'
 import { folderOf } from 'kehikot-agent-kit/serve/folder'
 import { foldPlaces, writtenPlaces } from 'kehikot-agent-kit/record/places'
+import { HeldWrites, writeWhenChanged, type TextFiles } from 'kehikot-agent-kit/record/quiet'
 import { restartOf } from 'kehikot-agent-kit/record/restart'
 
 import { isKehikkoKey, placeKey, readPlaceKey, sortedParts, spaceKeyOf, type Place } from './place.ts'
@@ -714,6 +715,16 @@ export function markSessions(projectPath: string | null | undefined, edits: Read
 
 const SETTINGS = 'settings'
 
+/** How this module's files in the project are read and written: to a temporary file and renamed, so a crash never leaves half a file. */
+const FILES: TextFiles = {
+  read: (file) => (existsSync(file) ? readFileSync(file, 'utf8') : null),
+  write: (file, text) => {
+    const temporary = `${file}.${process.pid}.tmp`
+    writeFileSync(temporary, text)
+    renameSync(temporary, file)
+  },
+}
+
 /** A project's settings for this module, the defaults where the file says nothing (`settingsOf`). */
 export function readSettings(projectPath: string | null | undefined): Settings {
   const file = fileFor(projectPath, false, SETTINGS)
@@ -730,16 +741,38 @@ export function writeSettings(projectPath: string | null | undefined, settings: 
   const file = fileFor(projectPath, true, SETTINGS)
   if (!file.ok) return file
   const value = settingsOf(settings)
-  const temporary = `${file.value}.${process.pid}.tmp`
-  writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`)
-  renameSync(temporary, file.value)
+  /* A press that changes nothing writes nothing. */
+  writeWhenChanged(FILES, file.value, `${JSON.stringify(value, null, 2)}\n`)
   return { ok: true, value }
+}
+
+/** How the record is read and written: as every file here (`FILES`), with the `.gitignore` put beside it first. */
+const RECORD_FILES: TextFiles = {
+  read: (file) => FILES.read(file),
+  write: (file, text) => {
+    unshared(file)
+    FILES.write(file, text)
+  },
+}
+
+/**
+ * What the record is changed to, written once the event being handled is over, and only when its bytes
+ * differ from what the file holds (`kehikot-agent-kit/record/quiet`): a turn that marks a conversation
+ * working and says since when it is working is one write, and a change to what the file already says is
+ * none. A work machine's antivirus scans every file that changes. Everything read here sees what was
+ * changed, held or not; what is held is written before the process exits.
+ */
+const held = new HeldWrites(RECORD_FILES, (file, error) => console.error(`%s: %s could not be written: %s`, ID, file, error instanceof Error ? error.message : String(error)))
+process.on('exit', () => held.flush())
+
+/** What is held written now, rather than once the event is over: for a test that reads the file itself. */
+export function flushRecord(): void {
+  held.flush()
 }
 
 /**
  * Read, change, write — with no `await` anywhere between, on purpose (see the
- * essay above). Written to a temporary file and renamed, so a crash never
- * leaves half a file.
+ * essay above). What is written is held until the event is over (`held`).
  */
 function change(projectPath: string | null | undefined, edit: (places: Places) => void | boolean): Result<Places> {
   const file = fileFor(projectPath, true)
@@ -748,10 +781,7 @@ function change(projectPath: string | null | undefined, edit: (places: Places) =
   if (!read.ok) return read
   /* An edit that answers false found nothing to do, and nothing is written. */
   if (edit(read.value) === false) return read
-  unshared(file.value)
-  const temporary = `${file.value}.${process.pid}.tmp`
-  writeFileSync(temporary, `${JSON.stringify(writtenPlaces(read.value), null, 2)}\n`)
-  renameSync(temporary, file.value)
+  held.write(file.value, `${JSON.stringify(writtenPlaces(read.value), null, 2)}\n`)
   return read
 }
 
@@ -783,10 +813,11 @@ function unshared(file: string): void {
 }
 
 function load(file: string): Result<Places> {
-  if (!existsSync(file)) return { ok: true, value: empty() }
   let parsed: unknown
   try {
-    parsed = JSON.parse(readFileSync(file, 'utf8'))
+    const text = held.read(file)
+    if (text === null) return { ok: true, value: empty() }
+    parsed = JSON.parse(text)
   } catch {
     return { ok: false, error: `${file} is not readable JSON. Nothing was changed; fix or remove the file.` }
   }

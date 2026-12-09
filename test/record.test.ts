@@ -7,7 +7,7 @@ import { moduleFile } from 'kehikot-module-protocol'
 
 import { ID } from '../manifest.ts'
 import { placeKey } from '../place.ts'
-import { IGNORE, attach, detach, follow, markSession, note, readPlaces, rekey, sessionsAt } from '../record.ts'
+import { IGNORE, attach, detach, follow, markSession, note, readPlaces, rekey, sessionsAt, flushRecord } from '../record.ts'
 
 const made: string[] = []
 const project = () => {
@@ -37,6 +37,7 @@ describe('the record of which session belongs where', () => {
     attach(dir, METHODS, A)
     const file = moduleFile(dir, ID, 'places')!
     expect(file.endsWith('/.kehikot/opencode/places.json')).toBe(true)
+    flushRecord()
     expect(existsSync(file)).toBe(true)
   })
 
@@ -55,6 +56,7 @@ describe('the record of which session belongs where', () => {
   test('the file can be read by a person: the key, and beside it the names', () => {
     const dir = project()
     attach(dir, BOTH, A, { label: 'tighten the methods section', lastActive: Date.parse('2026-10-12T15:40:02.000Z') }, Date.parse('2026-10-12T14:00:00.000Z'))
+    flushRecord()
     const written = JSON.parse(readFileSync(moduleFile(dir, ID, 'places')!, 'utf8'))
     expect(written).toEqual({
       version: 1,
@@ -143,9 +145,11 @@ describe('the record of which session belongs where', () => {
     const dir = project()
     attach(dir, METHODS, A)
     const file = moduleFile(dir, ID, 'places')!
+    flushRecord()
     writeFileSync(file, '{ not json')
     expect(readPlaces(dir).ok).toBe(false)
     expect(attach(dir, METHODS, B).ok).toBe(false)
+    flushRecord()
     expect(readFileSync(file, 'utf8')).toBe('{ not json')
   })
 
@@ -153,6 +157,7 @@ describe('the record of which session belongs where', () => {
     const dir = project()
     attach(dir, METHODS, A)
     const file = moduleFile(dir, ID, 'places')!
+    flushRecord()
     const written = JSON.parse(readFileSync(file, 'utf8'))
     written.places.constructor = { sessions: ['x'] }
     written.places['epic=thesis;parts=b+a;kehikko=1'] = { sessions: ['x'] }
@@ -169,6 +174,7 @@ describe('the record of which session belongs where', () => {
     symlinkSync(elsewhere, join(dir, '.kehikot'))
     const written = attach(dir, METHODS, A)
     expect(written.ok).toBe(false)
+    flushRecord()
     expect(existsSync(join(elsewhere, 'claude'))).toBe(false)
     mkdirSync(join(elsewhere, 'claude'), { recursive: true })
     expect(readPlaces(dir).ok).toBe(false)
@@ -209,6 +215,7 @@ describe('a place is its space’s, not its kehikko’s (protocol 2.133.0)', () 
   test('a conversation is filed under the space, with the kehikko it was last on beside it for reading', () => {
     const dir = project()
     attach(dir, WIDE, A)
+    flushRecord()
     expect(JSON.parse(raw(dir)).places).toEqual({
       [SPACE]: { epic: 'thesis', parts: ['methods'], kehikko: { key: 'wide', id: 3, name: 'Wide' }, sessions: [A], current: A },
     })
@@ -237,6 +244,7 @@ describe('a place is its space’s, not its kehikko’s (protocol 2.133.0)', () 
       },
       { [A]: '2026-10-02T00:00:00.000Z', [B]: '2026-10-03T00:00:00.000Z', [C]: '2026-11-01T00:00:00.000Z' },
     )
+    flushRecord()
     const before = raw(dir)
     const read = places(dir)
     /* Narrow was used last: its conversation is the space's, Wide's are in its list. */
@@ -244,9 +252,11 @@ describe('a place is its space’s, not its kehikko’s (protocol 2.133.0)', () 
     expect(read.places['thesis:kehikot.opencode']).toMatchObject({ sessions: [D], current: D, kehikko: { id: 3, name: 'Old' } })
     expect(Object.keys(read.places).sort()).toEqual([SPACE, 'thesis:kehikot.opencode'])
     /* Reading wrote nothing. */
+    flushRecord()
     expect(raw(dir)).toBe(before)
     /* The next write keeps every older entry as it was, beside the space's. */
     attach(dir, NARROW, D)
+    flushRecord()
     const written = JSON.parse(raw(dir)).places
     expect(written['epic=thesis;parts=methods;kehikko=key:wide']).toEqual(JSON.parse(before).places['epic=thesis;parts=methods;kehikko=key:wide'])
     expect(written['epic=thesis;parts=methods;kehikko=key:narrow']).toEqual(JSON.parse(before).places['epic=thesis;parts=methods;kehikko=key:narrow'])
@@ -265,6 +275,7 @@ describe('a place is its space’s, not its kehikko’s (protocol 2.133.0)', () 
   test('a conversation that belonged to an older key belongs to its space’s', () => {
     const dir = project()
     old(dir, { 'epic=thesis;parts=methods;kehikko=key:wide': { sessions: [A] } })
+    flushRecord()
     const written = JSON.parse(raw(dir))
     written.sessions[A].home = 'epic=thesis;parts=methods;kehikko=key:wide'
     writeFileSync(file(dir), JSON.stringify(written))
@@ -274,8 +285,10 @@ describe('a place is its space’s, not its kehikko’s (protocol 2.133.0)', () 
   test('bringing an older file across to a kehikko’s key has nothing left to do', () => {
     const dir = project()
     old(dir, { 'epic=thesis;parts=-;kehikko=3': { sessions: [A], name: 'writing' } })
+    flushRecord()
     const before = raw(dir)
     expect(rekey(dir, { key: '4072c9e5', name: 'writing' })).toEqual({ ok: true, value: { moved: 0 } })
+    flushRecord()
     expect(raw(dir)).toBe(before)
   })
 
@@ -294,6 +307,7 @@ describe('what is shared with the project’s history', () => {
     const dir = project()
     attach(dir, METHODS, A)
     const ignore = join(dir, '.kehikot', 'opencode', '.gitignore')
+    flushRecord()
     expect(readFileSync(ignore, 'utf8')).toBe(IGNORE)
     const rules = IGNORE.split('\n').filter((line) => line && !line.startsWith('#'))
     expect(rules).toEqual(['places.json', 'places.json.*.tmp'])
@@ -306,12 +320,14 @@ describe('what is shared with the project’s history', () => {
     writeFileSync(ignore, '# shared on purpose\n')
     attach(dir, METHODS, A)
     attach(dir, METHODS, B)
+    flushRecord()
     expect(readFileSync(ignore, 'utf8')).toBe('# shared on purpose\n')
   })
 
   test('reading writes nothing, and a project with nothing recorded gets nothing', () => {
     const dir = project()
     expect(places(dir).places).toEqual({})
+    flushRecord()
     expect(existsSync(join(dir, '.kehikot'))).toBe(false)
   })
 })
@@ -367,6 +383,7 @@ describe('a question that is kept', () => {
     const file = moduleFile(dir, ID, 'places')!
     const read = (decision: unknown) => {
       ask(dir)
+      flushRecord()
       const raw = JSON.parse(readFileSync(file, 'utf8'))
       raw.sessions[A].decision = decision
       writeFileSync(file, JSON.stringify(raw))

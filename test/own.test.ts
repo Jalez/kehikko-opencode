@@ -5,7 +5,7 @@ import { join } from 'node:path'
 
 import { TICKET, answer } from '../doors.ts'
 import { placeKey } from '../place.ts'
-import { assign, attach, born, byToken, detach, follow, homeOf, ignore, ownOf, readPlaces, sighted, unassigned } from '../record.ts'
+import { assign, attach, born, byToken, detach, follow, homeOf, ignore, ownOf, readPlaces, sighted, unassigned, flushRecord } from '../record.ts'
 
 /**
  * Where a conversation belongs, and which is a place's own — the record the
@@ -155,6 +155,7 @@ describe('not a Kehikot conversation', () => {
     sighted(p, A, 'agents')
     expect(unassigned(read(p))).toEqual([B])
     /* What is on disk is what a restarted server reads. */
+    flushRecord()
     const onDisk = JSON.parse(readFileSync(join(p, '.kehikot', 'opencode', 'places.json'), 'utf8'))
     expect(onDisk.sessions[A].ignored).toEqual({ at: new Date(2_000).toISOString() })
   })
