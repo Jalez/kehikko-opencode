@@ -2620,6 +2620,7 @@ export class Runs {
         keepGuards: (one, guards) => this.keepGuards(one, guards),
         keptGuards: (one) => this.keptGuards(one),
         workQueue: () => this.workQueue.fresh(),
+        spacesTree: (project) => askHost('spaces.tree', {}, { module: ID, project }).then((asked) => (asked.ok ? asked.data.tree : null)),
         between: this.between,
       },
     )
