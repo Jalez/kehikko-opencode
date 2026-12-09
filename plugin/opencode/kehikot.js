@@ -56,7 +56,7 @@
 // restarts; OpenCode puts no time limit on a plugin hook, `Plugin.trigger` at v1.19.5), and never
 // fails the session: every error is nothing.
 
-import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -181,10 +181,13 @@ export const KehikotPlugin = async (input, options = {}) => {
       return false
     }
   }
+  /* Marked when there is no mark or it is five minutes old, and taken off only when there is one: never
+     rewritten while it stands, since a work machine's antivirus scans every file written. */
   const markAway = (on) => {
     try {
-      if (on) writeFileSync(join(kit, 'away'), '', { mode: 0o600 })
-      else rmSync(join(kit, 'away'), { force: true })
+      if (on) {
+        if (!away()) writeFileSync(join(kit, 'away'), '', { mode: 0o600 })
+      } else if (existsSync(join(kit, 'away'))) rmSync(join(kit, 'away'), { force: true })
     } catch {
       /* Not marked: the next command waits again, which is the most that costs. */
     }
