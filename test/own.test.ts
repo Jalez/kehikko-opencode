@@ -177,7 +177,7 @@ describe('the doors', () => {
     const p = dir()
     born(p, METHODS, A, TOKEN)
     const reply = await answer('GET', '/api/kehikot/place', new URLSearchParams({ 'kehikot-place': TOKEN, project: p }), null, null)
-    expect(reply?.body).toEqual({ ok: true, place: { conversation: A, epic: 'thesis', parts: ['methods'], kehikko: 'k1a2b3c4' } })
+    expect(reply?.body).toEqual({ ok: true, place: { conversation: A, epic: 'thesis', parts: ['methods'], kehikko: 'k1a2b3c4', space: ['thesis', 'methods'] } })
     const unknown = await answer('GET', '/api/kehikot/place', new URLSearchParams({ 'kehikot-place': 'z'.repeat(32), project: p }), null, null)
     expect(unknown?.body).toEqual({ ok: true, place: null })
   })
