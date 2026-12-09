@@ -63,8 +63,11 @@ export interface HereNeeds {
   showingIn(projectPath: string): Showing[]
   /** The projects this server knows: where a record is looked for when the program cannot be asked. */
   knownProjects(): string[]
-  /** Whether the host holds a folder as a project. */
-  hostHas(folder: string): Promise<boolean>
+  /**
+   * Whether the host holds a folder as a project; `null` when no host answered in time (busy or restarting,
+   * Jalez/kehikko#629) — which says nothing about the folder, and is never said as "not a project".
+   */
+  hostHas(folder: string): Promise<boolean | null>
   /** The record changed under this project: the lists are said again, and the page on `assigned`'s place puts it on screen. */
   told(projectPath: string, assigned?: { key: string; session: string }): void
   env?: NodeJS.ProcessEnv
@@ -169,7 +172,11 @@ export async function here(id: string, say: string, needs: HereNeeds): Promise<s
     return `${SAID} OpenCode does not list this conversation as running, and no Kehikot project has its record, so ${nothing}.`
   }
   const root = projectRoot(where.folder)
-  if (!root.ok || !(await needs.hostHas(root.value))) {
+  const held = root.ok ? await needs.hostHas(root.value) : false
+  if (held === null) {
+    return `${SAID} Kehikot did not answer in time (it may be busy or restarting), so it could not say whether ${root.ok ? root.value : where.folder} is a project, and ${nothing}. Type /kehikot-here again in a moment.`
+  }
+  if (!root.ok || !held) {
     return `${SAID} This conversation runs in ${where.folder}, which is not a project in Kehikot, so ${nothing}. Open that folder as a project, or type /kehikot-here in a conversation started in one. To message a project from here, use the kehikko door: set_my_place with project and a space, then send_message.`
   }
   const project = root.value
