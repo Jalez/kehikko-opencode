@@ -116,6 +116,9 @@ export const KehikotPlugin = async (input, options = {}) => {
   const port = /^\d{1,5}$/.test(env.KEHIKOT_TELL_PORT ?? '') ? env.KEHIKOT_TELL_PORT : null
   const secret = SECRET.test(env.KEHIKOT_TELL_SECRET ?? '') ? env.KEHIKOT_TELL_SECRET : null
   const run = SESSION.test(env.KEHIKOT_TELL_SESSION ?? '') ? env.KEHIKOT_TELL_SESSION : null
+  /* Kehikot's launch key (protocol 2.148.0), which the module's doors ask of every write: in this session's
+     environment when Kehikot started it, checked for its spelling, sent beside the ticket on every call below. */
+  const launch = /^[A-Za-z0-9_-]{43,128}$/.test(env.KEHIKOT_LAUNCH_SECRET ?? '') ? { authorization: `Bearer ${env.KEHIKOT_LAUNCH_SECRET}` } : {}
   const token = TOKEN.test(read(join(kit, 'token'))) ? read(join(kit, 'token')) : null
   const origin = LOOPBACK.test(read(join(kit, 'origin'))) ? read(join(kit, 'origin')) : port ? `http://127.0.0.1:${port}` : null
   const registration = read(join(kit, 'registration'))
@@ -150,7 +153,7 @@ export const KehikotPlugin = async (input, options = {}) => {
     const query = new URLSearchParams({ event, session: run })
     for (const [key, value] of Object.entries(more)) if (value !== undefined && value !== null && value !== '') query.set(key, String(value))
     try {
-      await send(`http://127.0.0.1:${port}/api/state?${query}`, { method: 'POST', headers: { 'x-module-ticket': secret }, signal: AbortSignal.timeout(2000) })
+      await send(`http://127.0.0.1:${port}/api/state?${query}`, { method: 'POST', headers: { 'x-module-ticket': secret, ...launch }, signal: AbortSignal.timeout(2000) })
     } catch {
       /* The module is gone or busy: the session then has no state. */
     }
@@ -198,7 +201,7 @@ export const KehikotPlugin = async (input, options = {}) => {
     if (!token) return null
     for (const at of origins()) {
       try {
-        const response = await send(`${at}/api/context?${new URLSearchParams({ event, session })}`, { method: 'POST', headers: { 'x-module-ticket': token }, signal: AbortSignal.timeout(4000) })
+        const response = await send(`${at}/api/context?${new URLSearchParams({ event, session })}`, { method: 'POST', headers: { 'x-module-ticket': token, ...launch }, signal: AbortSignal.timeout(4000) })
         if (!response.ok) continue
         const said = await response.json().catch(() => null)
         const text = said?.hookSpecificOutput?.additionalContext
@@ -230,7 +233,7 @@ export const KehikotPlugin = async (input, options = {}) => {
         try {
           response = await send(`${at}/api/guard?${new URLSearchParams({ session, direct: direct ? '1' : '0' })}`, {
             method: 'POST',
-            headers: { 'x-module-ticket': token, 'content-type': 'application/json' },
+            headers: { 'x-module-ticket': token, 'content-type': 'application/json', ...launch },
             body: JSON.stringify({ tool, args: sent, ...(folder ? { cwd: folder } : {}) }),
             signal: AbortSignal.timeout(3000),
           })
@@ -518,7 +521,7 @@ export const KehikotPlugin = async (input, options = {}) => {
           for (const at of origins()) {
             try {
               const query = new URLSearchParams({ session: id, say: String(args?.say ?? '').slice(0, 200) })
-              const response = await send(`${at}/api/here?${query}`, { method: 'POST', headers: secret ? { 'x-module-ticket': secret } : {}, signal: AbortSignal.timeout(5000) })
+              const response = await send(`${at}/api/here?${query}`, { method: 'POST', headers: { ...(secret ? { 'x-module-ticket': secret } : {}), ...launch }, signal: AbortSignal.timeout(5000) })
               const text = await response.text()
               if (response.ok && text.startsWith('Kehikot:')) return text
             } catch {
