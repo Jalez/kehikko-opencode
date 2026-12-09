@@ -8,7 +8,7 @@ import { waitingOf, TICKET, elsewhereOf, sameProject, theRuns, type Elsewhere, t
 import { ADOPT, DELIVER_PATH, ID, MANIFEST as DECLARED, VERSION } from './manifest.ts'
 import { isKehikkoKey, kehikkoOf, placeKey, readPlaceKey, spaceKeyOf, type Place } from './place.ts'
 import { PROGRAM, headOf, home, type Program, type Recorded, type Running, type State } from './program.ts'
-import { PLACE_TOKEN, WHERE, assign, detach, follow, homeOf, isDetached, ownOf, projectRoot, readPlaces, readSettings, recordedIds, rekey, sessionsAt, writeSettings, type Places } from './record.ts'
+import { PLACE_TOKEN, WHERE, assign, detach, follow, homeOf, isDetached, listedAt, ownOf, projectRoot, readPlaces, readSettings, recordedIds, rekey, sessionsAt, writeSettings, type Places } from './record.ts'
 import { here } from './here.ts'
 import { placeSpace } from './spaces.ts'
 import { hostDoor } from './adopt.ts'
@@ -320,11 +320,13 @@ function placeSaid(entry: Places['places'][string]): string {
  */
 export function ordered(held: readonly Recorded[], here: readonly string[], key: string, places: Places): { one: Recorded; near: string[] }[] {
   const epic = readPlaceKey(key)?.epic ?? null
+  const shown = new Set(here)
+  /* The places that list each conversation come from the record's index (`listedAt`), never a scan of every place for every conversation. */
   const all = held
-    .filter((one) => !here.includes(one.id))
+    .filter((one) => !shown.has(one.id))
     .map((one) => ({
       one,
-      near: epic === null ? [] : Object.entries(places.places).filter(([other, entry]) => other !== key && entry.epic === epic && entry.sessions.includes(one.id)).map(([, entry]) => placeSaid(entry)),
+      near: epic === null ? [] : listedAt(places, one.id).flatMap((other) => (other !== key && places.places[other]!.epic === epic ? [placeSaid(places.places[other]!)] : [])),
     }))
   return [...all.filter((each) => each.near.length), ...all.filter((each) => !each.near.length)]
 }
