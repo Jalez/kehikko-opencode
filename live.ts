@@ -10,6 +10,7 @@ import { WAITING, placeName as kitPlaceName, saidName } from './names.ts'
 import { CLOSED_ORPHANED, ORPHANED, type Top } from 'kehikot-agent-kit/serve/top'
 import { inFolders, resumeFolder, startFolder } from 'kehikot-agent-kit/serve/folder'
 import { liveState } from 'kehikot-agent-kit/serve/live'
+import { hadTurn } from 'kehikot-agent-kit/record/restart'
 import { placeAnswer } from 'kehikot-agent-kit/page/place'
 import { activityPlace, needsYouDetail, needsYouQuestion, type Waiting } from 'kehikot-agent-kit/serve/needs-you'
 import { checkFolder } from './runFolder.ts'
@@ -27,7 +28,7 @@ import { isKehikkoKey, kehikkoOf, placeKey, readPlaceKey, sortedParts, spaceOf, 
 import { readSpace, type SpaceStep } from './spaces.ts'
 import { PERSON_FRAME, cutOffs, cutOffWords, lastPrompt, midTurn, type CutOff } from './cutoff.ts'
 import { LABEL_CHARS, PROGRAM, WORDS, headOf, home, learnSession, learnedSession, recordFile, type Active, type ActiveStatus, type Program, type Running, type State } from './program.ts'
-import { PLACE_TOKEN, recordedFolder, assign, attach, born, readsOnly, byToken, follow, homeOf, isDetached, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readSettings, recordedIds, sighted, stayDetached, passToken, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
+import { PLACE_TOKEN, recordedFolder, assign, attach, born, currentAt, listedAt,readsOnly, byToken, follow, homeOf, isDetached, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readSettings, recordedIds, sighted, stayDetached, passToken, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
 import { decisionReply, endReply, type AnswerWay, type Standing } from 'kehikot-agent-kit/serve/told'
 import { readKeptGuards, writeKeptGuards } from './restarted.ts'
 import { removeKit, sessionKit, sweepKits, writeUnguarded } from './skills.ts'
@@ -1100,7 +1101,8 @@ export function waitingOf(event: string, said: { get(name: string): string | nul
   return { permission: { tool: word('tool'), command: word('command') || null } }
 }
 
-export const hadTurn = (run: Pick<Run, 'turned' | 'settled'>): boolean => run.turned || run.settled !== null
+/** Whether a conversation has had a turn: heard working or finishing, or recorded by the program (the kit's `record/restart`). */
+export { hadTurn }
 
 /**
  * Whether a session that says it is waiting (`needs-you`) needs the person: it has had a turn — the
@@ -1115,12 +1117,13 @@ export function needsYou(run: Pick<Run, 'state' | 'turned' | 'settled' | 'seen' 
 
 /** The place a conversation's Inbox line goes to: the place it is open at, else the one it belongs to, else the first that lists it. */
 export function placeEntryFor(places: Places, id: string): PlaceEntry | null {
-  const entries = Object.entries(places.places).sort(([a], [b]) => a.localeCompare(b))
-  const current = entries.find(([, entry]) => entry.current === id)
-  if (current) return current[1]
+  /* The first by key of the few places that name it (`currentAt`, `listedAt`: indexed once per record), never a sort of every place for every conversation. */
+  const first = (keys: readonly string[]) => (keys.length ? places.places[[...keys].sort((a, b) => a.localeCompare(b))[0]!]! : null)
+  const current = first(currentAt(places, id))
+  if (current) return current
   const home = homeOf(places, id)
   if (home && Object.hasOwn(places.places, home)) return places.places[home]!
-  return entries.find(([, entry]) => entry.sessions.includes(id))?.[1] ?? null
+  return first(listedAt(places, id))
 }
 
 /** A place as an Inbox line carries it (`ActivityRow['place']`). */

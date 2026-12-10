@@ -1,14 +1,14 @@
 import { inRecordedFolders } from './runFolder.ts'
 import { waitingWords } from 'kehikot-agent-kit/serve/needs-you'
 import { PLACE_FACTS_PARAM, PROJECT_ID, doorContext, doorSpace, epicPartsOf, manifestSchema, readTellFinished, tellFinishedTool, type Manifest } from 'kehikot-module-protocol'
-import { answerMessageTool, callToken, deliveryReply, messageToolsFor, establishBuild, hostHasProject, hostVouches, refuseTicket, sameTicket, settingsDoor, type Reply, type Stream } from 'kehikot-module-protocol/serve'
+import { answerMessageTool, callToken, deliveryReply, messageToolsFor, establishBuild, hostHasProject, hostProject, NO_HOST_ANSWERED, hostVouches, refuseTicket, sameTicket, settingsDoor, type Reply, type Stream } from 'kehikot-module-protocol/serve'
 import { SETTINGS, SETTINGS_FILE, settingIssue } from './settings.ts'
 
 import { waitingOf, TICKET, elsewhereOf, sameProject, theRuns, type Elsewhere, type Run, type Runs } from './live.ts'
 import { ADOPT, DELIVER_PATH, ID, MANIFEST as DECLARED, VERSION } from './manifest.ts'
 import { isKehikkoKey, kehikkoOf, placeKey, readPlaceKey, spaceKeyOf, type Place } from './place.ts'
 import { PROGRAM, headOf, home, type Program, type Recorded, type Running, type State } from './program.ts'
-import { PLACE_TOKEN, WHERE, assign, detach, follow, homeOf, isDetached, ownOf, projectRoot, readPlaces, readSettings, recordedIds, rekey, sessionsAt, writeSettings, type Places } from './record.ts'
+import { PLACE_TOKEN, WHERE, assign, detach, follow, homeOf, isDetached, listedAt, ownOf, projectRoot, readPlaces, readSettings, recordedIds, rekey, sessionsAt, writeSettings, type Places } from './record.ts'
 import { here } from './here.ts'
 import { placeSpace } from './spaces.ts'
 import { hostDoor } from './adopt.ts'
@@ -84,7 +84,14 @@ export const ours = (path: string): boolean => path === '/healthz' || path === '
 export const MOST_READ = 64 * 1024
 
 /** Whether the host holds a folder as a project: the protocol's question, here so a test can stand a host in. */
-export const hostCheck = { has: (folder: string) => hostHasProject(folder) }
+export const hostCheck = {
+  has: (folder: string) => hostHasProject(folder),
+  /** The same question, with "no host answered" kept apart from "not a project" (`null`): what `/kehikot-here` says (Jalez/kehikko#629). */
+  says: async (folder: string): Promise<boolean | null> => {
+    const said = await hostProject(folder)
+    return said.project ? true : said.why === NO_HOST_ANSWERED ? null : false
+  },
+}
 
 /** What this process is built from, said in the manifest, at `/healthz`, in the page and on every answer. */
 /**
@@ -320,11 +327,13 @@ function placeSaid(entry: Places['places'][string]): string {
  */
 export function ordered(held: readonly Recorded[], here: readonly string[], key: string, places: Places): { one: Recorded; near: string[] }[] {
   const epic = readPlaceKey(key)?.epic ?? null
+  const shown = new Set(here)
+  /* The places that list each conversation come from the record's index (`listedAt`), never a scan of every place for every conversation. */
   const all = held
-    .filter((one) => !here.includes(one.id))
+    .filter((one) => !shown.has(one.id))
     .map((one) => ({
       one,
-      near: epic === null ? [] : Object.entries(places.places).filter(([other, entry]) => other !== key && entry.epic === epic && entry.sessions.includes(one.id)).map(([, entry]) => placeSaid(entry)),
+      near: epic === null ? [] : listedAt(places, one.id).flatMap((other) => (other !== key && places.places[other]!.epic === epic ? [placeSaid(places.places[other]!)] : [])),
     }))
   return [...all.filter((each) => each.near.length), ...all.filter((each) => !each.near.length)]
 }
@@ -811,7 +820,7 @@ export async function answer(
       vouched: runs.vouch(session, ticket),
       showingIn: (project) => runs.showingIn(project),
       knownProjects: () => runs.knownProjects(),
-      hostHas: (folder) => hostCheck.has(folder),
+      hostHas: (folder) => hostCheck.says(folder),
       told: (project, assigned) => runs.told(project, assigned),
     })
     return { status: 200, body: null, raw: { bytes: `${said}\n`, type: 'text/plain; charset=utf-8' } }

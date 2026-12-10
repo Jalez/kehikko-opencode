@@ -11,6 +11,10 @@ import type { SpaceStep } from './spaces.ts'
 import { folderOf } from 'kehikot-agent-kit/serve/folder'
 import { foldPlaces, writtenPlaces } from 'kehikot-agent-kit/record/places'
 import { HeldWrites, writeWhenChanged, type TextFiles } from 'kehikot-agent-kit/record/quiet'
+import { RecordReads, currentAt, listedAt } from 'kehikot-agent-kit/record/reads'
+
+/* Which places list a conversation, and which last opened it: indexed once per version of the record. */
+export { currentAt, listedAt }
 import { restartOf } from 'kehikot-agent-kit/record/restart'
 
 import { isKehikkoKey, placeKey, readPlaceKey, sortedParts, spaceKeyOf, type Place } from './place.ts'
@@ -287,11 +291,19 @@ const NO_PROJECT =
 
 const empty = (): Places => ({ version: 1, places: {}, sessions: {} })
 
-/** Everything recorded for one project. Empty when nothing has been yet. */
+/**
+ * Everything recorded for one project. Empty when nothing has been yet.
+ *
+ * Read once per event and parsed once per version of the file (`reads`, the agent kit's `record/reads`): a listing
+ * asks it for every conversation the project has, and in a project with hundreds of spaces reading the whole file
+ * each time held this process's one thread for most of a second. What is answered is shared and frozen: nothing may
+ * change it (`change` edits a copy of its own).
+ */
 export function readPlaces(projectPath: string | null | undefined): Result<Places> {
-  const file = fileFor(projectPath, false)
-  if (!file.ok) return file
-  return load(file.value)
+  return reads.event(typeof projectPath === 'string' ? projectPath : '', () => {
+    const file = fileFor(projectPath, false)
+    return file.ok ? load(file.value) : file
+  })
 }
 
 /** The sessions recorded for one place, in the order they were added. */
@@ -467,10 +479,11 @@ export function homeOf(places: Places, id: string): string | null {
   if (said && Object.hasOwn(places.places, said)) return said
   /* A person took it off its place: it belongs nowhere, whatever an older listing still says. */
   if (entry?.detached) return null
-  const listing = Object.entries(places.places).filter(([, entry]) => entry.sessions.includes(id))
-  if (listing.length === 1) return listing[0]![0]
-  const current = listing.filter(([, entry]) => entry.current === id)
-  return current.length === 1 ? current[0]![0] : null
+  /* The places that list it, from the record's index (`listedAt`): never a scan of every place for every conversation. */
+  const listing = listedAt(places, id)
+  if (listing.length === 1) return listing[0]!
+  const current = listing.filter((key) => places.places[key]!.current === id)
+  return current.length === 1 ? current[0]! : null
 }
 
 /**
@@ -787,6 +800,16 @@ export function flushRecord(): void {
   held.flush()
 }
 
+/** The record read once per event and parsed once per version, shared frozen (the agent kit's `record/reads`). */
+const reads = new RecordReads<Places>((text) => tidy(JSON.parse(text)))
+
+/** How many times a record's text has been parsed in this process: what a test holds to the number of versions read. */
+export const recordParses = {
+  get count(): number {
+    return reads.parses
+  },
+}
+
 /**
  * Read, change, write — with no `await` anywhere between, on purpose (see the
  * essay above). What is written is held until the event is over (`held`).
@@ -794,11 +817,13 @@ export function flushRecord(): void {
 function change(projectPath: string | null | undefined, edit: (places: Places) => void | boolean): Result<Places> {
   const file = fileFor(projectPath, true)
   if (!file.ok) return file
-  const read = load(file.value)
+  const read = load(file.value, true)
   if (!read.ok) return read
   /* An edit that answers false found nothing to do, and nothing is written. */
   if (edit(read.value) === false) return read
   held.write(file.value, `${JSON.stringify(writtenPlaces(read.value), null, 2)}\n`)
+  /* What this event read before the change is not what the record holds now. */
+  reads.changed()
   return read
 }
 
@@ -829,16 +854,15 @@ function unshared(file: string): void {
   }
 }
 
-function load(file: string): Result<Places> {
-  let parsed: unknown
+/** The record in `file`: shared and frozen, parsed once per version of its text (`reads`); `mine`, a copy of the caller's own to change (`change`). */
+function load(file: string, mine = false): Result<Places> {
   try {
     const text = held.read(file)
     if (text === null) return { ok: true, value: empty() }
-    parsed = JSON.parse(text)
+    return { ok: true, value: reads.parsed(file, text, mine) }
   } catch {
     return { ok: false, error: `${file} is not readable JSON. Nothing was changed; fix or remove the file.` }
   }
-  return { ok: true, value: tidy(parsed) }
 }
 
 /**
