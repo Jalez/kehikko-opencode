@@ -467,8 +467,8 @@ export type Opening =
       /** Protocol 2.126.0: a new conversation that only reads (a task's `prepare`). One recorded so is held to reading whatever this says (`readsOnly`). */
       prepare?: true
       /**
-       * A new conversation Kehikot starts for a space (`startTask`): its plugin answers the permission questions the
-       * person's "Permission mode for runs that spaces start" lets through (`spaceRunRule`). One recorded so
+       * A new conversation Kehikot starts for a space (`startTask`): its plugin answers its edit questions when the
+       * person's "Permission mode for runs that spaces start" says so (`spaceRunRule`); never a shell command. One recorded so
        * (`startedForSpace`) is run so at every resume too. Never from a page; never with `prepare`, which wins.
        */
       task?: true
@@ -3023,8 +3023,8 @@ export class Runs {
       else this.log('opencode: no host gave this session its doors; it starts with the agent’s own configuration')
     }
     const settings = readSettings(projectPath)
-    /* A conversation Kehikot started for a space: its plugin answers the questions the person's "Permission mode for
-       runs that spaces start" lets through, at every start and resume. Never one the person opened, and never one that
+    /* A conversation Kehikot started for a space: its plugin answers its edit questions (never a shell
+       command) when the person's "Permission mode for runs that spaces start" says so, at every start and resume. Never one the person opened, and never one that
        only reads (`prepare` wins). */
     const spaceRun = !prepare && (asked.task === true || startedForSpace(projectPath, settled) || (!!settled && this.taskIds.has(settled))) ? this.spaceRunOf(settings.spaceRunMode, able) : null
     /* Its folder (`OPENCODE_CONFIG_DIR`): the doors, the plugin, the skills the person wrote for the

@@ -17,12 +17,14 @@ import { foldersIssue, foldersOf } from './folders.ts'
  * person's own configuration asks (`--auto`, `permission: "allow"`). The approval choice can only
  * make OpenCode ask more. The one exception is the person's own choice for conversations Kehikot
  * starts for a space ("Permission mode for runs that spaces start", `spaceRunMode`): nobody watches
- * those, so a question stops one for good. Even then nothing is written into the configuration and
- * `--auto` is never passed: the session's plugin answers "once" to a question of the kinds the
- * choice names (`spaceRunRule`), never to a command on `RISKY_COMMANDS`, and a `deny` of the
- * person's is never reached (OpenCode refuses those without asking).
+ * those, so a question stops one for good. It covers EDITS ONLY: the session's plugin answers "once"
+ * to OpenCode's `edit` question (`spaceRunRule`), and to nothing else. Every shell command still asks
+ * and reaches the Inbox. Nothing is written into the configuration, `--auto` is never passed, and a
+ * `deny` of the person's is never reached (OpenCode refuses those without asking).
  */
 
+/** "Permission mode for runs that spaces start": edit questions answered (the default). */
+export const SPACE_RUN_EDITS = 'edits'
 /**
  * "Permission mode for runs that spaces start": the person's own default. No rule: every question is
  * asked as their configuration and the approvals setting say. A conversation the person opens is
@@ -31,44 +33,18 @@ import { foldersIssue, foldersOf } from './folders.ts'
 export const SPACE_RUN_YOURS = 'yours'
 
 /**
- * The shell commands a run for a space is never let through without the person, whatever the choice
- * says: they stay a question (the run waits, and its Inbox item says for what). Each is matched against
- * every command OpenCode asks about (its `patterns`: one per command of a line, as it parses them),
- * from the start. Destroying work or history, acting for the person outside the project, and
- * anything with more rights than the person's own.
+ * The one kind of OpenCode permission question a run for a space may have answered for it: an edit (`edit`,
+ * which covers edit, write and patch). Never `bash`, `external_directory`, `doom_loop`, a web fetch or any other.
  */
-export const RISKY_COMMANDS: readonly string[] = [
-  /* More rights than the person's own. */
-  '^(sudo|doas|su)\\b',
-  /* Removing a tree by force. */
-  '^rm\\b(?=.*\\s-(-recursive|[A-Za-z]*[rR]))(?=.*\\s-(-force|[A-Za-z]*f))',
-  /* History rewritten or thrown away. */
-  '^git\\s+push\\b.*(\\s--force|\\s-f\\b|\\s--delete\\b|\\s-d\\b|\\s\\+|\\s--mirror\\b)',
-  '^git\\s+reset\\b.*\\s--hard\\b',
-  '^git\\s+clean\\b',
-  '^git\\s+branch\\b.*\\s(-D|--delete\\s+--force|-d\\s+-f)\\b',
-  '^git\\s+(filter-branch|filter-repo|update-ref\\s+-d)\\b',
-  '^git\\s+checkout\\b.*\\s(--\\s+\\.|\\.)$',
-  /* Acting for the person in the world: merging, deleting, publishing. */
-  '^(gh|glab)\\s+(pr|mr)\\s+merge\\b',
-  '^(gh|glab)\\s+(repo|release)\\s+delete\\b',
-  '^(npm|bun|pnpm|yarn)\\s+publish\\b',
-  /* The machine itself. */
-  '^(chmod|chown)\\s+(-[A-Za-z]*R|--recursive)\\b',
-  '^(dd|mkfs(\\.\\w+)?|diskutil|shutdown|reboot|halt|launchctl|crontab)\\b',
-  '^(kill|killall|pkill)\\b',
-]
+export const SPACE_RUN_ANSWERS = ['edit'] as const
 
 /**
- * What a run for a space may be let through without asking, for a choice: the kinds of question
- * (OpenCode's permission names) answered "once", and the commands that stay a question. Null for the
- * person's own default, and for anything else (`settingsOf` reads a value that is no choice as the
- * default before it gets here). `external_directory`, `doom_loop`, a web fetch and every other kind
- * stay a question in every choice.
+ * What the plugin of a run for a space answers for it, for a choice: the kinds of question answered "once".
+ * Edits only (the default): edits. The person's own default, and anything else, nothing (`settingsOf` reads a
+ * value that is no choice — an older "auto", "allow", "bypass" — as the default before it gets here).
  */
-export function spaceRunRule(mode: string): { mode: string; approve: string[]; risky: string[] } | null {
-  if (mode === 'auto') return { mode, approve: ['edit', 'bash'], risky: [...RISKY_COMMANDS] }
-  if (mode === 'edits') return { mode, approve: ['edit'], risky: [] }
+export function spaceRunRule(mode: string): { mode: string; approve: string[] } | null {
+  if (mode === SPACE_RUN_EDITS) return { mode, approve: [...SPACE_RUN_ANSWERS] }
   return null
 }
 
@@ -113,14 +89,13 @@ export const SETTINGS: SettingField[] = agentSettingFields(
       key: 'spaceRunMode',
       label: 'Permission mode for runs that spaces start',
       description:
-        'For conversations Kehikot starts for a space, never ones you open: nobody watches those, so a question stops one. Auto answers questions about edits and commands, never a risky command (force-push, rm -rf, sudo, merging…), a folder outside the project or what your config denies. A run that only reads stays read-only. Applies when a run starts or resumes.',
+        'For conversations Kehikot starts for a space, never ones you open: nobody watches those, so a question stops one. Edits only lets it edit files in the project without asking. Every shell command still asks, and the run waits for you in the Inbox. Nothing your config denies is allowed. A run that only reads stays read-only. Applies when a run starts or resumes.',
       type: 'choice',
       choices: [
-        { value: 'auto', label: 'Auto: edits and runs commands without asking; risky ones still ask' },
-        { value: 'edits', label: 'Edits only: commands ask as your config says, so it may stall' },
-        { value: SPACE_RUN_YOURS, label: 'Your default: asks as your config says, so it may stall' },
+        { value: SPACE_RUN_EDITS, label: 'Edits only: edits without asking; every shell command asks (Inbox)' },
+        { value: SPACE_RUN_YOURS, label: 'Your default: edits and commands ask as your config says (Inbox)' },
       ],
-      default: 'auto',
+      default: SPACE_RUN_EDITS,
       personOnly: true,
     },
   ]),
@@ -134,7 +109,7 @@ export interface Settings extends AgentSettings {
   spaceRunMode: string
 }
 
-export const DEFAULTS: Settings = { resumeCutOff: AGENT_DEFAULTS.resumeCutOff, model: AGENT_DEFAULTS.model, agent: '', approvals: 'default', spaceRunMode: 'auto', folders: [], wakeOnMessages: AGENT_DEFAULTS.wakeOnMessages, actOnMessages: AGENT_DEFAULTS.actOnMessages, remindTurnEnd: AGENT_DEFAULTS.remindTurnEnd }
+export const DEFAULTS: Settings = { resumeCutOff: AGENT_DEFAULTS.resumeCutOff, model: AGENT_DEFAULTS.model, agent: '', approvals: 'default', spaceRunMode: SPACE_RUN_EDITS, folders: [], wakeOnMessages: AGENT_DEFAULTS.wakeOnMessages, actOnMessages: AGENT_DEFAULTS.actOnMessages, remindTurnEnd: AGENT_DEFAULTS.remindTurnEnd }
 
 /**
  * A model as OpenCode takes one: `provider/model`, no spaces, no quotes. Narrower than the kit's model rule

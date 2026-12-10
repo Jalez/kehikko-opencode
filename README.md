@@ -118,11 +118,13 @@ framing it: a session belongs to a project, and only a host says which.
   OpenCode ask less, and that one only in conversations Kehikot starts for a space.
 - **Runs that spaces start** (`start_in_space`, a plan's step: `agent.tasks`'s `start`): nobody
   watches them, so a permission question would stop one for good. "Permission mode for runs that
-  spaces start" (`spaceRunMode`, person-only): **Auto** (the default) answers "once" to OpenCode's
-  questions about edits and shell commands, except a command on `RISKY_COMMANDS` (force-push and
-  deleting branches, `rm -rf`, `git reset --hard`, `git clean`, `sudo`, merging, deleting
-  repositories or releases, publishing, `kill`, recursive `chmod`…); **Edits only** answers edits
-  only; **Your default** answers nothing. The session's own plugin does the answering, through
+  spaces start" (`spaceRunMode`, person-only): **Edits only** (the default) answers "once" to
+  OpenCode's questions about edits (`edit`: edit, write, patch) and to nothing else; **Your default**
+  answers nothing. A shell command is NEVER answered, in any choice (the plugin holds that itself,
+  `ANSWERABLE`): every one still asks, the run waits, and its Inbox item says "waiting for your
+  permission to use bash: …" — the questions the "Before editing or running commands" setting adds
+  included (its edit questions are answered with Edits only, its commands are not). An older "auto"
+  or any other value in the file reads as Edits only. The session's own plugin does the answering, through
   OpenCode's own reply (`POST /session/:id/permissions/:id`, deprecated but served at v1.19.5), from
   `kehikot/space-run.json` in the session's folder, written only for a conversation `startTask`
   started (`task` in the record, kept through `follow`), at every start and resume, and never for

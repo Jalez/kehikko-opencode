@@ -228,7 +228,7 @@ export interface GatherOptions {
   readOnly?: boolean
   /**
    * A conversation Kehikot started for a space, and the person's choice for those (`spaceRunRule`): written beside the
-   * token as `kehikot/space-run.json`, for the plugin to answer the questions it names. Never with `readOnly`.
+   * token as `kehikot/space-run.json`, for the plugin to answer the edit questions it names. Never with `readOnly`.
    */
   spaceRun?: SpaceRunRule | null
   /** Whether this copy of OpenCode takes the plugin's `kehikot_here` tool (program.ts, `tools`). */
