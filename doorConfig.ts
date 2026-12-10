@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { NOTES_MESSAGES_MOST, agentMessageSchema, agentChangesSchema, hostChangesSchema, type HostChanges, type AgentMessage, LIMITS, everywhereSkillSchema, type EverywhereSkill, kehikkoSkillsSchema, type KehikkoSkill, placedGuardsSchema, type PlacedGuard, oneLine, type AbsentModule, type SessionModule, noticeBoardSchema, type NoticeBoard } from 'kehikot-module-protocol'
-import { askedHosts, loopbackOrigin, doorUrl, stableDoors, startingHost } from 'kehikot-module-protocol/serve'
+import { LAUNCH_SECRET_ENV, askedHosts, launchHeaders, launchSecret, loopbackOrigin, doorUrl, stableDoors, startingHost } from 'kehikot-module-protocol/serve'
 
 import { ID } from './manifest.ts'
 import { PLACE_TOKEN } from './record.ts'
@@ -162,7 +162,8 @@ export async function hostPlace(asked: DoorsAsked, options: { env?: Record<strin
     try {
       const response = await (options.fetch ?? fetch)(`${origin}/host/place`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        /* A program's write to the host: it carries the launch key (protocol 2.148.0), none from an older host. */
+        headers: { 'content-type': 'application/json', ...launchHeaders(launchSecret(options.env ?? process.env)) },
         body: JSON.stringify({ module: ID, token: asked.token, project: asked.projectPath, projectId: asked.projectId, kehikko: asked.kehikko, messages: asked.messages !== false, ...(asked.notices ? { notices: true } : {}) }),
         signal: control.signal,
       })
@@ -266,6 +267,8 @@ export interface McpEntry {
   enabled: true
   /** A Kehikot door is on this computer and asks for no sign-in: OpenCode is told not to look for OAuth. */
   oauth: false
+  /** The launch key as the bearer token, by name (`{env:…}`, which OpenCode substitutes): see `mcpOf`. */
+  headers?: { Authorization: string }
 }
 
 /**
@@ -279,13 +282,22 @@ export interface McpEntry {
  * The door's address carries the place token (protocol 2.4.0, `PLACE_PARAM`): a pointer, not a
  * credential — it names one conversation's record and grants nothing a call could not do by naming
  * the place. It is in a 0600 file in the session's 0700 folder, never on a command line.
+ *
+ * ## The launch key is named, not written
+ *
+ * A host that keeps a launch secret (protocol 2.148.0) answers a door only with it, as the bearer
+ * token. Each door's header names it, `Authorization: Bearer {env:KEHIKOT_LAUNCH_SECRET}`, which
+ * OpenCode substitutes from its environment (opencode.ai/docs/mcp-servers: `{env:NAME}` in
+ * `headers`); the session runs with this module's environment (`personEnv` keeps the variable), so
+ * the key is in no file. Without a secret (an older host) the doors are as they were.
  */
-export function mcpOf(doors: readonly SessionDoor[]): Record<string, McpEntry> {
+export function mcpOf(doors: readonly SessionDoor[], secret: string | null = launchSecret()): Record<string, McpEntry> {
   const out: Record<string, McpEntry> = {}
+  const key = secret ? { headers: { Authorization: `Bearer {env:${LAUNCH_SECRET_ENV}}` } } : {}
   for (const door of doors) {
     const name = serverName(door.name)
     if (Object.hasOwn(out, name)) continue
-    out[name] = { type: 'remote', url: door.url, enabled: true, oauth: false }
+    out[name] = { type: 'remote', url: door.url, enabled: true, oauth: false, ...key }
   }
   return out
 }
