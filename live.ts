@@ -28,13 +28,13 @@ import { Gauges, contextOf, type Context, type Reported } from './meter.ts'
 import { isKehikkoKey, kehikkoOf, placeKey, readPlaceKey, sortedParts, spaceOf, type Kehikko } from './place.ts'
 import { readSpace, type SpaceStep } from './spaces.ts'
 import { PERSON_FRAME, cutOffs, cutOffWords, lastPrompt, midTurn, type CutOff } from './cutoff.ts'
-import { LABEL_CHARS, PROGRAM, WORDS, headOf, home, learnSession, learnedSession, recordFile, type Active, type ActiveStatus, type Program, type Running, type State } from './program.ts'
-import { PLACE_TOKEN, recordedFolder, assign, attach, born, currentAt, listedAt,readsOnly, byToken, follow, homeOf, isDetached, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readSettings, recordedIds, sighted, stayDetached, passToken, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
+import { LABEL_CHARS, PROGRAM, WORDS, headOf, home, learnSession, learnedSession, recordFile, type Able, type Active, type ActiveStatus, type Program, type Running, type State } from './program.ts'
+import { PLACE_TOKEN, recordedFolder, assign, attach, born, currentAt, listedAt, readsOnly, startedForSpace, byToken, follow, homeOf, isDetached, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readSettings, recordedIds, sighted, stayDetached, passToken, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
 import { decisionReply, endReply, type AnswerWay, type Standing } from 'kehikot-agent-kit/serve/told'
 import { readKeptGuards, writeKeptGuards } from './restarted.ts'
 import { removeKit, sessionKit, sweepKits, writeUnguarded } from './skills.ts'
 import { WorkQueueLookup, askedProviders, keptAt, type FindProviders } from './workQueue.ts'
-import { sessionFlags } from './settings.ts'
+import { sessionFlags, spaceRunRule, type SpaceRunRule } from './settings.ts'
 import { extraFolders } from './folders.ts'
 
 /** The project's flags without its chosen agent (protocol 2.126.0: one that only reads runs the plan agent). */
@@ -466,6 +466,12 @@ export type Opening =
       prompt?: string
       /** Protocol 2.126.0: a new conversation that only reads (a task's `prepare`). One recorded so is held to reading whatever this says (`readsOnly`). */
       prepare?: true
+      /**
+       * A new conversation Kehikot starts for a space (`startTask`): its plugin answers the permission questions the
+       * person's "Permission mode for runs that spaces start" lets through (`spaceRunRule`). One recorded so
+       * (`startedForSpace`) is run so at every resume too. Never from a page; never with `prepare`, which wins.
+       */
+      task?: true
       /**
        * Protocol 2.117.0: the folder a new conversation runs in (a task's `folder`, the space's worktree), checked by
        * `startFolder`. Never from a page. A conversation recorded with one is resumed there whatever this says.
@@ -2298,6 +2304,20 @@ export class Runs {
     return recordedFolder(projectPath, id)
   }
 
+  /**
+   * What the plugin of a conversation Kehikot started for a space answers for it: the person's "Permission mode for runs
+   * that spaces start" (`spaceRunRule`), or null for their own default. A copy that loads no plugin from the session's
+   * folder (`tells`, `configures`) cannot be given it: said in the log, and the run asks as the person's config says.
+   */
+  private spaceRunOf(mode: string, able: Able): SpaceRunRule | null {
+    const rule = spaceRunRule(mode)
+    if (rule && !(able.configures && able.tells)) {
+      this.log(`opencode: this ${this.program.name} loads no plugin from a session's own folder, so a run for a space asks as your OpenCode config says ("${mode}" is not applied)`)
+      return null
+    }
+    return rule
+  }
+
   async startTask(projectPath: string, place: NamedPlace, brief: string, title: string, given?: string, step?: TaskStep, prepare = false, folder?: string | null): Promise<{ ok: true; session: string } | { ok: false; why: string }> {
     const root = projectRoot(projectPath)
     if (!root.ok) return { ok: false, why: root.error }
@@ -2314,6 +2334,7 @@ export class Runs {
       /* One that only reads is told so first (protocol 2.126.0); its permissions are what hold it. */
       prompt: ((said) => (said.trimStart().startsWith('-') ? `Task: ${said}` : said))(prepare ? `${PREPARE_SAYS.brief}\n\n${brief}` : brief),
       ...(prepare ? { prepare: true as const } : {}),
+      task: true,
       ...(folder ? { folder } : {}),
       cols: 120,
       rows: 40,
@@ -3002,9 +3023,13 @@ export class Runs {
       else this.log('opencode: no host gave this session its doors; it starts with the agent’s own configuration')
     }
     const settings = readSettings(projectPath)
+    /* A conversation Kehikot started for a space: its plugin answers the questions the person's "Permission mode for
+       runs that spaces start" lets through, at every start and resume. Never one the person opened, and never one that
+       only reads (`prepare` wins). */
+    const spaceRun = !prepare && (asked.task === true || startedForSpace(projectPath, settled) || (!!settled && this.taskIds.has(settled))) ? this.spaceRunOf(settings.spaceRunMode, able) : null
     /* Its folder (`OPENCODE_CONFIG_DIR`): the doors, the plugin, the skills the person wrote for the
        kehikko and those of every module on it, for this one process, removed with it (skills.ts). */
-    const kit = able.configures ? await sessionKit(doors, { base: this.options.configBase, fetch: this.options.fetch, log: this.log, token, present, everywhere, kehikkoSkills, settings: { ...settings, folders: extraFolders(settings.folders, projectPath) }, tools: Boolean(able.tools), readOnly: prepare, unguarded: unguardedHook(await this.workQueue.fresh()) }).catch((error: unknown) => {
+    const kit = able.configures ? await sessionKit(doors, { base: this.options.configBase, fetch: this.options.fetch, log: this.log, token, present, everywhere, kehikkoSkills, settings: { ...settings, folders: extraFolders(settings.folders, projectPath) }, tools: Boolean(able.tools), readOnly: prepare, spaceRun, unguarded: unguardedHook(await this.workQueue.fresh()) }).catch((error: unknown) => {
       this.log(`opencode: the session's folder could not be written — ${error instanceof Error ? error.message : String(error)}`)
       return null
     }) : null
@@ -3225,7 +3250,7 @@ export class Runs {
     if (run.place) {
       /* Started here: it belongs here from its first moment, with its token. */
       if (this.taskIds.has(run.id)) this.taskIds.add(run.settled)
-      const written = born(run.projectPath, run.place, run.settled, run.token, { label, lastActive: known?.lastActive, ...(run.step ? { step: run.step } : {}), ...(run.prepare ? { prepare: true } : {}), folder: run.folder ?? null })
+      const written = born(run.projectPath, run.place, run.settled, run.token, { label, lastActive: known?.lastActive, ...(run.step ? { step: run.step } : {}), ...(run.prepare ? { prepare: true } : {}), ...(this.taskIds.has(run.id) ? { task: true } : {}), folder: run.folder ?? null })
       if (!written.ok) this.log(`opencode: ${written.error}`)
       run.place = null
       if (run.state) this.markWorking(run.projectPath, run.settled, run.state, !run.joined)

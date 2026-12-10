@@ -113,8 +113,27 @@ framing it: a session belongs to a project, and only a host says which.
   Disconnect this conversation in it), Make own, What this conversation was told, and the settings toggles.
 - **Settings**: resume cut-off conversations; the model (`--model provider/model`); the agent
   (`--agent`); other folders sessions may work in (`permission.external_directory`, checked folder by
-  folder); "Before editing or running commands" (`permission.edit: ask`, `bash: { "*": ask }`).
-  Each a person's. None can make OpenCode ask less.
+  folder); "Before editing or running commands" (`permission.edit: ask`, `bash: { "*": ask }`);
+  "Permission mode for runs that spaces start" (below). Each a person's. None but the last can make
+  OpenCode ask less, and that one only in conversations Kehikot starts for a space.
+- **Runs that spaces start** (`start_in_space`, a plan's step: `agent.tasks`'s `start`): nobody
+  watches them, so a permission question would stop one for good. "Permission mode for runs that
+  spaces start" (`spaceRunMode`, person-only): **Auto** (the default) answers "once" to OpenCode's
+  questions about edits and shell commands, except a command on `RISKY_COMMANDS` (force-push and
+  deleting branches, `rm -rf`, `git reset --hard`, `git clean`, `sudo`, merging, deleting
+  repositories or releases, publishing, `kill`, recursive `chmod`…); **Edits only** answers edits
+  only; **Your default** answers nothing. The session's own plugin does the answering, through
+  OpenCode's own reply (`POST /session/:id/permissions/:id`, deprecated but served at v1.19.5), from
+  `kehikot/space-run.json` in the session's folder, written only for a conversation `startTask`
+  started (`task` in the record, kept through `follow`), at every start and resume, and never for
+  one that only reads. A folder outside the project (`external_directory`), a repeated call
+  (`doom_loop`), a web fetch and anything the person's config denies (OpenCode refuses those
+  without asking anybody) stay theirs; the Inbox item then says what the run waits for. Nothing is
+  written into the configuration, and `--auto` is never passed: OpenCode's own `--auto` "auto-approve[s]
+  permissions that are not explicitly denied (dangerous!)" (its `run --help`), with nothing checked,
+  and its permission config cannot lift the person's `ask` without risking their `deny` (objects are
+  merged key by key, the last matching rule wins, and a `"*"` added after their patterns would win
+  over them). A copy that loads no plugin from the session's folder is given nothing, and the log says so.
 - **`sessions`**, an MCP tool that reads, and **`tell_finished`**.
 - The manifest says `scope: kehikko`, `holds: ['live-sessions']`, `shows: ['agent-session']`,
   `events` (research complete), `agentSays`, `agentSessions: { loadsSkills, installsSkills }`, and
@@ -258,7 +277,8 @@ say it again, and `read_messages` keeps it as history.
   cut off, behind the person's setting; and `/compact` or `/clear`, on a person's press; and the protocol's one line
   saying a message came, to a session idle at its prompt, behind the person's setting.
 - It never widens what OpenCode may do: no `--auto`, no `permission: allow`; the approval setting
-  can only make it ask.
+  can only make it ask. The one exception is the person's "Permission mode for runs that spaces
+  start", and only in conversations Kehikot starts for a space (above).
 - It never writes `~/.config/opencode`, a project's `.opencode`, or OpenCode's data folder.
 
 ## Verified against OpenCode v1.19.5, from its source only

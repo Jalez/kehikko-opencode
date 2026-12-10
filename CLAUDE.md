@@ -13,7 +13,12 @@ cannot do here.
   (`sessionKit` in skills.ts): `opencode.json` (doors, denied skills, the settings' permissions),
   `plugins/kehikot.js`, `skills/`, `kehikot/` (token, origin, told). 0700, made read-only once
   written so OpenCode installs nothing into it, removed with the session (`removeKit`).
-- **Never a flag or a setting that lets OpenCode ask less**: no `--auto`, no `permission: allow`.
+- **Never a flag or a setting that lets OpenCode ask less**: no `--auto`, no `permission: allow`. The one
+  exception is the person's own choice for conversations Kehikot starts for a space ("Permission mode for
+  runs that spaces start", `spaceRunMode`, person-only): only for a conversation `startTask` started
+  (`task` in the record), never one with `prepare`, the session's plugin answers "once" to a question of
+  the kinds `spaceRunRule` names (`kehikot/space-run.json`), never to a command on `RISKY_COMMANDS`.
+  Nothing is written into the configuration for it, and `--auto` is never passed.
 - **The plugin is plain JavaScript with no imports but `node:`**, and every export of it is a
   plugin (OpenCode calls each). It reads nothing a person wrote beyond what it must pass on (a
   subagent's task title, and for its guard the args of a guarded call the protocol's table reads — a

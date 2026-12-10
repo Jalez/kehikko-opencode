@@ -39,7 +39,9 @@ import { personEnv } from 'kehikot-module-protocol/serve'
  * sends is its own, fixed, to a conversation a restart cut off mid-turn, when the person opens it
  * again, behind a setting they can turn off (`RESUME_LINE` in live.ts). And no flag that widens
  * what the program may do: no `--auto` (which approves every permission not denied), nothing that
- * lowers a permission the person set. A session opened here can do exactly what `opencode` would
+ * lowers a permission the person set. (A conversation Kehikot starts for a space has some of its
+ * questions answered by its own plugin, as the person chose for those — `spaceRunRule` in
+ * settings.ts — and still nothing on its command line.) A session opened here can do exactly what `opencode` would
  * do in any terminal in that folder, plus the doors and skills of its kehikko.
  *
  * ## Every command line this module ever runs, and it is the whole list

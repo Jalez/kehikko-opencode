@@ -15,8 +15,64 @@ import { foldersIssue, foldersOf } from './folders.ts'
  *
  * What is NOT a setting here, on purpose: anything that lets OpenCode act without asking where the
  * person's own configuration asks (`--auto`, `permission: "allow"`). The approval choice can only
- * make OpenCode ask more.
+ * make OpenCode ask more. The one exception is the person's own choice for conversations Kehikot
+ * starts for a space ("Permission mode for runs that spaces start", `spaceRunMode`): nobody watches
+ * those, so a question stops one for good. Even then nothing is written into the configuration and
+ * `--auto` is never passed: the session's plugin answers "once" to a question of the kinds the
+ * choice names (`spaceRunRule`), never to a command on `RISKY_COMMANDS`, and a `deny` of the
+ * person's is never reached (OpenCode refuses those without asking).
  */
+
+/**
+ * "Permission mode for runs that spaces start": the person's own default. No rule: every question is
+ * asked as their configuration and the approvals setting say. A conversation the person opens is
+ * always run so.
+ */
+export const SPACE_RUN_YOURS = 'yours'
+
+/**
+ * The shell commands a run for a space is never let through without the person, whatever the choice
+ * says: they stay a question (the run waits, and its Inbox item says for what). Each is matched against
+ * every command OpenCode asks about (its `patterns`: one per command of a line, as it parses them),
+ * from the start. Destroying work or history, acting for the person outside the project, and
+ * anything with more rights than the person's own.
+ */
+export const RISKY_COMMANDS: readonly string[] = [
+  /* More rights than the person's own. */
+  '^(sudo|doas|su)\\b',
+  /* Removing a tree by force. */
+  '^rm\\b(?=.*\\s-(-recursive|[A-Za-z]*[rR]))(?=.*\\s-(-force|[A-Za-z]*f))',
+  /* History rewritten or thrown away. */
+  '^git\\s+push\\b.*(\\s--force|\\s-f\\b|\\s--delete\\b|\\s-d\\b|\\s\\+|\\s--mirror\\b)',
+  '^git\\s+reset\\b.*\\s--hard\\b',
+  '^git\\s+clean\\b',
+  '^git\\s+branch\\b.*\\s(-D|--delete\\s+--force|-d\\s+-f)\\b',
+  '^git\\s+(filter-branch|filter-repo|update-ref\\s+-d)\\b',
+  '^git\\s+checkout\\b.*\\s(--\\s+\\.|\\.)$',
+  /* Acting for the person in the world: merging, deleting, publishing. */
+  '^(gh|glab)\\s+(pr|mr)\\s+merge\\b',
+  '^(gh|glab)\\s+(repo|release)\\s+delete\\b',
+  '^(npm|bun|pnpm|yarn)\\s+publish\\b',
+  /* The machine itself. */
+  '^(chmod|chown)\\s+(-[A-Za-z]*R|--recursive)\\b',
+  '^(dd|mkfs(\\.\\w+)?|diskutil|shutdown|reboot|halt|launchctl|crontab)\\b',
+  '^(kill|killall|pkill)\\b',
+]
+
+/**
+ * What a run for a space may be let through without asking, for a choice: the kinds of question
+ * (OpenCode's permission names) answered "once", and the commands that stay a question. Null for the
+ * person's own default, and for anything else (`settingsOf` reads a value that is no choice as the
+ * default before it gets here). `external_directory`, `doom_loop`, a web fetch and every other kind
+ * stay a question in every choice.
+ */
+export function spaceRunRule(mode: string): { mode: string; approve: string[]; risky: string[] } | null {
+  if (mode === 'auto') return { mode, approve: ['edit', 'bash'], risky: [...RISKY_COMMANDS] }
+  if (mode === 'edits') return { mode, approve: ['edit'], risky: [] }
+  return null
+}
+
+export type SpaceRunRule = NonNullable<ReturnType<typeof spaceRunRule>>
 
 export const SETTINGS_FILE = `${KEHIKOT_DIR}/opencode/settings.json`
 
@@ -53,6 +109,20 @@ export const SETTINGS: SettingField[] = agentSettingFields(
       default: 'default',
       personOnly: true,
     },
+    {
+      key: 'spaceRunMode',
+      label: 'Permission mode for runs that spaces start',
+      description:
+        'For conversations Kehikot starts for a space, never ones you open: nobody watches those, so a question stops one. Auto answers questions about edits and commands, never a risky command (force-push, rm -rf, sudo, merging…), a folder outside the project or what your config denies. A run that only reads stays read-only. Applies when a run starts or resumes.',
+      type: 'choice',
+      choices: [
+        { value: 'auto', label: 'Auto: edits and runs commands without asking; risky ones still ask' },
+        { value: 'edits', label: 'Edits only: commands ask as your config says, so it may stall' },
+        { value: SPACE_RUN_YOURS, label: 'Your default: asks as your config says, so it may stall' },
+      ],
+      default: 'auto',
+      personOnly: true,
+    },
   ]),
 )
 
@@ -60,9 +130,11 @@ export const SETTINGS: SettingField[] = agentSettingFields(
 export interface Settings extends AgentSettings {
   agent: string
   approvals: string
+  /** "Permission mode for runs that spaces start" (`spaceRunRule`). */
+  spaceRunMode: string
 }
 
-export const DEFAULTS: Settings = { resumeCutOff: AGENT_DEFAULTS.resumeCutOff, model: AGENT_DEFAULTS.model, agent: '', approvals: 'default', folders: [], wakeOnMessages: AGENT_DEFAULTS.wakeOnMessages, actOnMessages: AGENT_DEFAULTS.actOnMessages, remindTurnEnd: AGENT_DEFAULTS.remindTurnEnd }
+export const DEFAULTS: Settings = { resumeCutOff: AGENT_DEFAULTS.resumeCutOff, model: AGENT_DEFAULTS.model, agent: '', approvals: 'default', spaceRunMode: 'auto', folders: [], wakeOnMessages: AGENT_DEFAULTS.wakeOnMessages, actOnMessages: AGENT_DEFAULTS.actOnMessages, remindTurnEnd: AGENT_DEFAULTS.remindTurnEnd }
 
 /**
  * A model as OpenCode takes one: `provider/model`, no spaces, no quotes. Narrower than the kit's model rule

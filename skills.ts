@@ -11,7 +11,7 @@ import { ID, PREFERRED_PORT } from './manifest.ts'
 import { GUARDED_TOOLS } from './context.ts'
 import { PLACE_TOKEN } from './record.ts'
 import { stableAddress } from './restarted.ts'
-import { DEFAULTS, permissionOf, type Settings } from './settings.ts'
+import { DEFAULTS, permissionOf, type Settings, type SpaceRunRule } from './settings.ts'
 
 /**
  * A session's own folder — everything an OpenCode session started here is given for its one
@@ -226,6 +226,11 @@ export interface GatherOptions {
   settings?: Settings
   /** Protocol 2.126.0: the conversation only reads, so its configuration denies every tool that changes something (`READ_ONLY_PERMISSION`). */
   readOnly?: boolean
+  /**
+   * A conversation Kehikot started for a space, and the person's choice for those (`spaceRunRule`): written beside the
+   * token as `kehikot/space-run.json`, for the plugin to answer the questions it names. Never with `readOnly`.
+   */
+  spaceRun?: SpaceRunRule | null
   /** Whether this copy of OpenCode takes the plugin's `kehikot_here` tool (program.ts, `tools`). */
   tools?: boolean
   /**
@@ -289,6 +294,9 @@ interface Gathered {
 
 /** A skill name as OpenCode takes one (`^[a-z0-9]+(-[a-z0-9]+)*$`, at most 64). */
 const SKILL_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/
+
+/** Where a session's folder keeps the questions its plugin answers for a run Kehikot started for a space (`spaceRunRule`). */
+export const SPACE_RUN_FILE = join('kehikot', 'space-run.json')
 
 /** Where a session's folder keeps what its plugin tells the agent when Kehikot does not answer. */
 export const UNGUARDED_FILE = join('kehikot', 'unguarded')
@@ -465,6 +473,8 @@ export async function sessionKit(doors: readonly SessionDoor[], options: GatherO
   writeFileSync(join(dir, 'kehikot', 'skills.json'), JSON.stringify(skills), { mode: 0o600 })
   /* The tools the plugin asks the guards about, and the keys of their args it sends (protocol 2.80.0, `GUARDED_TOOLS`). */
   writeFileSync(join(dir, 'kehikot', 'tools.json'), JSON.stringify(GUARDED_TOOLS), { mode: 0o600 })
+  /* A run for a space: the questions its plugin answers for it ("Permission mode for runs that spaces start"). One that only reads gets none. */
+  if (options.spaceRun && options.readOnly !== true) writeFileSync(join(dir, SPACE_RUN_FILE), JSON.stringify(options.spaceRun), { mode: 0o600 })
   writeFileSync(join(dir, 'kehikot', 'pid'), String(process.pid), { mode: 0o600 })
   if (options.token && PLACE_TOKEN.test(options.token)) {
     writeFileSync(join(dir, 'kehikot', 'token'), options.token, { mode: 0o600 })
