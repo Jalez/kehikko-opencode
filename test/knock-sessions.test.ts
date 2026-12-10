@@ -15,16 +15,22 @@ const you = { module: 'm', session: 's', place: { epic: null, parts: [], kehikko
 const sessions: DeliverySession[] = ['a', 'b', 'c', 'd'].map((key) => ({ key, token: `tok-${key}`, own: true, state: 'busy', wake: true, act: false }))
 
 describe('a knock asks about the sessions it names', () => {
-  test('thirty messages to one session of four: thirty asks, all about that one', async () => {
+  test('four sessions listed: one question; thirty messages to one of them: thirty asks, all about that one', async () => {
     const asked: string[] = []
-    const ask = async (_method: string, params: { token: string }) => {
+    const read = () => messageReadResult.parse({ messages: [], unread: 0, you })
+    const ask = async (method: string, params: { token: string; tokens?: string[] }) => {
+      /* 2.163.0: the sessions listed together are read in one question. */
+      if (method === 'messages.peek') {
+        asked.push(`peek ${params.tokens!.join(' ')}`)
+        return { ok: true, data: { reads: params.tokens!.map((token) => ({ token, ok: true, data: read() })) } }
+      }
       asked.push(params.token)
-      return { ok: true, data: messageReadResult.parse({ messages: [], unread: 0, you }) }
+      return { ok: true, data: read() }
     }
     const runs = { answersOnly: new Set<string>(), deliver: () => true, resumeFor: () => true }
     const delivery = deliveryOf(runs as never, () => {}, () => sessions, ask as never)
     await delivery.tick()
-    expect(asked).toHaveLength(4)
+    expect(asked).toEqual(['peek tok-a tok-b tok-c tok-d'])
     asked.length = 0
     for (let n = 0; n < 30; n += 1) await delivery.tick(['b'])
     expect(asked).toEqual(Array.from({ length: 30 }, () => 'tok-b'))
