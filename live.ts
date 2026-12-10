@@ -10,6 +10,7 @@ import { WAITING, placeName as kitPlaceName, saidName } from './names.ts'
 import { CLOSED_ORPHANED, ORPHANED, type Top } from 'kehikot-agent-kit/serve/top'
 import { inFolders, resumeFolder, startFolder } from 'kehikot-agent-kit/serve/folder'
 import { liveState } from 'kehikot-agent-kit/serve/live'
+import { QuestionWakes, answersQuestion } from 'kehikot-agent-kit/serve/answer-wake'
 import { hadTurn } from 'kehikot-agent-kit/record/restart'
 import { placeAnswer } from 'kehikot-agent-kit/page/place'
 import { activityPlace, needsYouDetail, needsYouQuestion, type Waiting } from 'kehikot-agent-kit/serve/needs-you'
@@ -20,7 +21,7 @@ import { RESUME_WINDOW_MS, cutOffByRestart, keepsCutOffMark, restartOf, resumeLi
 import type { RunSockets } from 'kehikot-module-protocol/run'
 import { workFactsOf, askHost, messageDelivery, mintTicket, pasted, sameTicket, watchKnownProjects, type DeliverySession, type KnownProjects, type KnownProjectsOptions, startingHost } from 'kehikot-module-protocol/serve'
 import type { DeliveryState, RecordedPlaceResult, SessionFacts } from 'kehikot-module-protocol'
-import { DECISION_EVENT, DELIVER_MOST, LIMITS, isPersonMessage, wakeMessages, RESEARCH_COMPLETE_EVENT, STALLED_EVENT, TURN_EVENTS, TURN_KINDS, TURN_REMINDER, toldReply, turnEnd, turnQuestion, turnReminder, type ActivityQuestion, type TurnEnd, type TurnKind, type TurnReminder } from 'kehikot-module-protocol'
+import { DECISION_EVENT, DELIVER_MOST, LIMITS, wakeMessages, RESEARCH_COMPLETE_EVENT, STALLED_EVENT, TURN_EVENTS, TURN_KINDS, TURN_REMINDER, toldReply, turnEnd, turnQuestion, turnReminder, type ActivityQuestion, type TurnEnd, type TurnKind, type TurnReminder } from 'kehikot-module-protocol'
 
 import { emptyPrompt, promptAfter, typedByPerson, type Prompt } from 'kehikot-agent-kit/page/input'
 import { Gauges, contextOf, type Context, type Reported } from './meter.ts'
@@ -1390,8 +1391,10 @@ export class Runs {
    * the background sessions of every epic and part of it are watched, not only those with a view.
    */
   private readonly projects = new Set<string>()
-  /** The tokens of those listed only for the person's answer to their question (`deliverySessions`). */
+  /** The tokens of those listed only for an answer to their question (`deliverySessions`, `answersQuestion`). */
   readonly answersOnly = new Set<string>()
+  /** One wake per question asked, for the asleep conversations listed (the kit's `answer-wake`, Jalez/kehikko#694). In memory. */
+  readonly wakes = new QuestionWakes()
   /** The asleep conversations last listed for delivery (`deliverySessions`), by session: where to resume each. */
   private readonly asleep = new Map<string, { projectPath: string; place: NamedPlace }>()
   /** The background sessions of those projects' places that no run here is a view of, by session (see `Unviewed`). */
@@ -2128,6 +2131,7 @@ export class Runs {
     }
     this.asleep.clear()
     this.answersOnly.clear()
+    this.wakes.relist()
     const since = this.now() - ASLEEP_FOR
     for (const projectPath of this.projects) {
       const read = readPlaces(projectPath)
@@ -2142,12 +2146,12 @@ export class Runs {
         if (!at) continue
         if (used < since) this.answersOnly.add(entry.token)
         this.asleep.set(id, { projectPath, place: placeOf(at) })
-        const state = this.unviewed.get(id)?.state
         out.push({
           key: id,
           token: entry.token,
           own: true,
-          state: state === 'working' ? 'busy' : state === 'needs-you' ? 'asks' : 'asleep',
+          /* A job waiting at its prompt on the question it asked is typed into once per question (#694, the kit's `answer-wake`). */
+          state: this.wakes.state(id, entry.token, entry.decision?.at ?? null, this.unviewed.get(id)),
           wake: settings.wakeOnMessages,
           act: settings.actOnMessages,
         })
@@ -2243,6 +2247,8 @@ export class Runs {
       return false
     }
     this.log(`opencode: a message came for ${key}, asleep; resumed, and it is typed in at its prompt`)
+    /* Woken for the question it keeps open: not again for the same one (#694). */
+    this.wakes.woke(key)
     const until = this.now() + RESUME_READY_MS
     while (!run.ended && this.now() < until) {
       if (this.standing(run).state === 'idle') return this.deliver(run.settled ?? run.id, text)
@@ -4157,12 +4163,14 @@ export function keptProjects(runs: Pick<Runs, 'know'>, options: Partial<Omit<Kno
  * safety. `sessions` is the runs' own list; the conformance test hands it one session to watch the loop idle.
  */
 export function deliveryOf(runs: Runs, log: (line: string) => void = () => {}, sessions: () => DeliverySession[] = () => runs.deliverySessions(), ask: typeof askHost = askHost) {
-  /* As delivery asks by itself, except for a conversation listed only for its question (`answersOnly`):
-     what waits for that one is the person's own word to it, and nobody else's wakes it. */
+  /* As delivery asks by itself, except for a conversation listed only for its question (`answersOnly`): what wakes
+     that one is a word to it alone — the person's, or another conversation's once per question (#694, `answersQuestion`);
+     never a module's notice. */
   const read = async (token: string, unread: boolean) => {
     const asked = await ask('messages.read', unread ? { token, unread: true, limit: DELIVER_MOST } : { token, limit: LIMITS.MESSAGES_READ }, { module: 'kehikot.opencode' })
     if (unread || !asked.ok || !runs.answersOnly.has(token)) return asked
-    const messages = wakeMessages(asked.data).filter((one) => isPersonMessage(one) && one.to.session)
+    const once = runs.wakes.mayWakeFor(token)
+    const messages = wakeMessages(asked.data).filter((one) => answersQuestion(one, once))
     return { ...asked, data: { ...asked.data, messages, unread: messages.length } }
   }
   return messageDelivery({ module: 'kehikot.opencode', queues: false, sessions, read, type: (key, text) => runs.deliver(key, text), resume: (key, text) => runs.resumeFor(key, text), log })
