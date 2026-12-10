@@ -1372,7 +1372,7 @@ export class Runs {
   /** Notices no page was there to take, oldest first. */
   private readonly held: Notice[] = []
   /** The message delivery running for this server, when there is one: the host's knock asks it to look now. */
-  delivery: { tick(): Promise<number> } | null = null
+  delivery: { tick(sessions?: readonly string[]): Promise<number> } | null = null
   private noticed = 0
   /** The last activity list handed to each follower, as text, so that only a change is said. */
   private readonly activityIs = new Map<Follower, string>()
