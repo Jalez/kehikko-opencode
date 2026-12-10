@@ -49,6 +49,12 @@
 //     from OpenCode's own status list: OpenCode says nothing of an idle session before its first turn.
 //   - Once, when the module asks (KEHIKOT_OPENCODE_SAY), it sends the module's one fixed sentence to
 //     a conversation a restart cut off mid-turn.
+//   - Only in a conversation Kehikot started for a space, and only as the person chose for those
+//     ("Permission mode for runs that spaces start", `../kehikot/space-run.json`, which nothing else
+//     writes): it answers "once" to OpenCode's permission question about an EDIT, through OpenCode's
+//     own reply (`POST /session/:id/permissions/:id`). Never a shell command: every one still asks and
+//     is said to the module (the Inbox). Everything else stays the person's question too. A `deny`
+//     of the person's never reaches it: OpenCode refuses those itself.
 //
 // The run's secret travels in the environment (KEHIKOT_TELL_SECRET), the place token in a 0600
 // file beside this one (`../kehikot/token`). Neither is ever on a command line or in a URL. It
@@ -101,6 +107,26 @@ const toolsOf = (text) => {
   }
 }
 
+/** The only kind of permission question this plugin ever answers, whatever a file says: an edit. Never a shell command. */
+const ANSWERABLE = new Set(['edit'])
+
+/**
+ * What a run Kehikot started for a space may have answered without asking (`space-run.json`, the module's
+ * `spaceRunRule`): the kinds of question answered "once", and only those of them that are `ANSWERABLE`. Null —
+ * every question is the person's — without the file, with anything in it malformed, or with nothing answerable.
+ */
+const spaceRunOf = (text) => {
+  if (!text) return null
+  try {
+    const said = JSON.parse(text)
+    if (!said || !Array.isArray(said.approve) || !said.approve.every((one) => typeof one === 'string')) return null
+    const approve = new Set(said.approve.filter((one) => ANSWERABLE.has(one)))
+    return approve.size ? { approve } : null
+  } catch {
+    return null
+  }
+}
+
 const read = (file) => {
   try {
     return readFileSync(file, 'utf8').trim()
@@ -127,6 +153,8 @@ export const KehikotPlugin = async (input, options = {}) => {
   /** The session's folder, against which the module reads a relative path. */
   const folder = typeof input?.directory === 'string' && input.directory.startsWith('/') ? input.directory : null
   const tools = env.KEHIKOT_OPENCODE_TOOLS === '1'
+  /** Only for a run Kehikot started for a space: the questions answered for it (`spaceRunOf`). */
+  const spaceRun = spaceRunOf(read(join(kit, 'space-run.json')))
 
   /** Top-level sessions told their full notes in this process; a compaction takes one off. */
   const started = new Set()
@@ -302,6 +330,27 @@ export const KehikotPlugin = async (input, options = {}) => {
   /** A list of strings as one line, or a string as it is. */
   const listed = (value) => (Array.isArray(value) ? value.filter((one) => typeof one === 'string').join(' ') || undefined : value)
 
+  /**
+   * A run for a space: answer "once" to an edit question the person's choice lets through, through OpenCode's own
+   * reply. Never a shell command, a folder outside the project or any other kind (`ANSWERABLE`). True when OpenCode
+   * took the answer; false leaves the question on screen, the person's, said to the module as in any other conversation.
+   */
+  const letThrough = async (p) => {
+    if (!spaceRun || typeof p.id !== 'string' || !p.id || !SESSION.test(p.sessionID ?? '')) return false
+    const kind = p.permission ?? p.type
+    if (typeof kind !== 'string' || !ANSWERABLE.has(kind) || !spaceRun.approve.has(kind)) return false
+    const asked = Array.isArray(p.patterns) ? p.patterns : Array.isArray(p.pattern) ? p.pattern : typeof p.pattern === 'string' ? [p.pattern] : []
+    if (!asked.length || !asked.every((one) => typeof one === 'string')) return false
+    const answer = input?.client?.postSessionIdPermissionsPermissionId
+    if (typeof answer !== 'function') return false
+    try {
+      const said = await answer.call(input.client, { path: { id: p.sessionID, permissionID: p.id }, body: { response: 'once' } })
+      return !said?.error
+    } catch {
+      return false
+    }
+  }
+
   const say = async (session, word, more = {}) => {
     if (!SESSION.test(session)) return
     if (word !== 'Usage') {
@@ -375,6 +424,8 @@ export const KehikotPlugin = async (input, options = {}) => {
         }
         case 'permission.asked':
         case 'permission.updated':
+          /* A run for a space whose person's choice lets this one through: answered, nobody waits. */
+          if (await letThrough(p)) return
           /* What it asks to be allowed, a few words each (the module keeps them, `waitingOf`): the permission
              (`permission`, `type` on older copies) and what it would run on (`patterns`, `pattern`, or its title). */
           return say(topOf(p.sessionID ?? ''), 'PermissionRequest', { tool: words(p.permission ?? p.type), command: words(listed(p.patterns ?? p.pattern) ?? p.title) })

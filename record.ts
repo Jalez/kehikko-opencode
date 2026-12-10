@@ -241,6 +241,12 @@ export interface SessionEntry {
   /** It only reads (`agent.tasks`' `start { prepare: true }`, protocol 2.126.0): every start and resume of it is held to reading. Never taken away. */
   prepare?: true
   /**
+   * Kehikot started it for a space (`agent.tasks`'s `start`): every start and resume of it is run with the permissions
+   * the person chose for those ("Permission mode for runs that spaces start", `spaceRunPermission` in settings.ts),
+   * unless it only reads. Written once, when the task starts; a conversation the person opened never has it.
+   */
+  task?: true
+  /**
    * The folder it was started in (protocol 2.117.0, `agent.tasks`'s `start { folder }`): the space's worktree, by its
    * real path. Every lookup and every resume of it is in this folder (the kit's `serve/folder`); absent, the project's.
    * Written once, when it is born.
@@ -407,6 +413,8 @@ export function follow(projectPath: string | null | undefined, from: string, to:
     if (was?.step && !now.step) now.step = was.step
     /* A copy of a conversation that only read still only reads (protocol 2.126.0). */
     if (was?.prepare) now.prepare = true
+    /* And one started for a space is still that space's run. */
+    if (was?.task) now.task = true
     /* It goes on in the folder it ran in. */
     if (was?.folder && !now.folder) now.folder = was.folder
     /* Its question too: asked by the conversation, not by the step behind it. */
@@ -550,7 +558,7 @@ export function born(
   place: NamedPlace,
   id: string,
   token: string | null,
-  about: { label?: string; lastActive?: number; step?: { module: string; epic: string; id: string }; prepare?: boolean; folder?: string | null } = {},
+  about: { label?: string; lastActive?: number; step?: { module: string; epic: string; id: string }; prepare?: boolean; task?: boolean; folder?: string | null } = {},
   now = Date.now(),
 ): Result<Places> {
   return change(projectPath, (places) => {
@@ -559,6 +567,7 @@ export function born(
     if (token && PLACE_TOKEN.test(token)) entry.token = token
     if (about.step) entry.step = { module: about.step.module, epic: about.step.epic, id: about.step.id }
     if (about.prepare) entry.prepare = true
+    if (about.task) entry.task = true
     const folder = folderOf({ folder: about.folder }).folder
     if (folder) entry.folder = folder
     /* A disconnected one opened again at a place is not started there: it stays disconnected. */
@@ -708,6 +717,7 @@ function describe(places: Places, id: string, about: { label?: string; lastActiv
     ...(was?.decision ? { decision: was.decision } : {}),
     ...(was?.step ? { step: was.step } : {}),
     ...(was?.prepare ? { prepare: true as const } : {}),
+    ...(was?.task ? { task: true as const } : {}),
     ...(was?.folder ? { folder: was.folder } : {}),
   }
 }
@@ -916,6 +926,7 @@ function tidy(raw: unknown): Places {
         decision?: { at?: unknown; text?: unknown; choices?: unknown }
         step?: unknown
         prepare?: unknown
+        task?: unknown
         folder?: unknown
       }
       const via = entry.seen?.via
@@ -943,6 +954,7 @@ function tidy(raw: unknown): Places {
         ...(decision ? { decision } : {}),
         ...(stepOf(entry.step) ? { step: stepOf(entry.step)! } : {}),
         ...(entry.prepare === true ? { prepare: true as const } : {}),
+        ...(entry.task === true ? { task: true as const } : {}),
         ...folderOf(entry),
       }
     }
@@ -1046,6 +1058,13 @@ export function readsOnly(projectPath: string, id: string | null | undefined): b
   if (!id) return false
   const read = readPlaces(projectPath)
   return read.ok && Object.hasOwn(read.value.sessions, id) && read.value.sessions[id]!.prepare === true
+}
+
+/** Whether the record says Kehikot started this conversation for a space (`task`). False for one it does not hold, or cannot read. */
+export function startedForSpace(projectPath: string, id: string | null | undefined): boolean {
+  if (!id) return false
+  const read = readPlaces(projectPath)
+  return read.ok && Object.hasOwn(read.value.sessions, id) && read.value.sessions[id]!.task === true
 }
 
 /**
