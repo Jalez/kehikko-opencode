@@ -131,7 +131,7 @@ describe('one conversation cannot act as another', () => {
     expect(asked).toEqual([])
     const said = await called(tokened(), 'send_message', { body: 'hi' })
     expect(said?.content?.[0]?.text).toBe('Sent (message #9).')
-    expect(asked.at(-1)).toEqual({ method: 'messages.send', params: { token: TOKEN, body: 'hi' } })
+    expect(asked.at(-1)).toEqual({ method: 'messages.send', params: { token: TOKEN, body: 'hi', key: expect.stringMatching(/^[A-Za-z0-9_-]{22}$/) } })
   })
 
   test('a door without a token cannot borrow one from its arguments, and a token the host does not hold is refused', async () => {
