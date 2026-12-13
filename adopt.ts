@@ -230,7 +230,8 @@ export async function bring(asked: { project: string; session: string; to: Conve
     return result('brought', { resumed })
   }
   const place = placeOfConversation(asked.to)
-  const written = assign(project, place, session)
+  /* The place it leaves lets it go (#817): its Inbox line and its container follow it. */
+  const written = assign(project, place, session, { leaving: now.key })
   if (!written.ok) return result('declined', { why: written.error })
   /* Its token, so the doors of a session this module gives them to know its place now (as `/kehikot-here`). */
   tokenFor(project, session, freshToken)
