@@ -131,6 +131,18 @@ describe('bring: a compare-and-set of one conversation’s place', () => {
     expect(JSON.stringify(readPlaces(dir))).toBe(before)
   })
 
+  test('re-filed from one place to another, the old place lets it go (#817)', async () => {
+    const dir = project()
+    assign(dir, named(ELSE), A)
+    const { given } = needs([rec(A, 'x', 1)])
+    expect(await bring({ project: dir, session: A, to: THERE, from: ELSE }, given)).toMatchObject({ outcome: 'brought' })
+    const read = readPlaces(dir)
+    if (!read.ok) throw new Error(read.error)
+    expect(read.value.places[placeKey(named(ELSE))]?.sessions).toEqual([])
+    expect(read.value.places[placeKey(named(ELSE))]?.own).toBeUndefined()
+    expect(read.value.sessions[A]?.home).toBe(placeKey(named(THERE)))
+  })
+
   test('a move made while OpenCode is asked is not overwritten', async () => {
     const dir = project()
     const { given } = needs([])
