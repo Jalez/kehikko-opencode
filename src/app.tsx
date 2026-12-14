@@ -13,6 +13,7 @@ import { answers } from './view/answers.ts'
 import type { State } from '../program.ts'
 import { api as realApi, type Api } from './api.ts'
 import { NoConversationBar } from './view/bar.tsx'
+import { sameItems, sameListing } from './view/again.ts'
 import { ToldPanel } from './view/told.tsx'
 import type { Told } from './api.ts'
 import { DISCONNECT, MAKE_OWN, NOT_CONNECTED, NOT_OPENED, RESUME, TOLD, VIEW, asksLive, connected, disconnectedLine, itemSession, landingStep, resumeToggle, showStep, viewHeader, NEW } from './view/conversations.ts'
@@ -61,6 +62,9 @@ const MOVED = 4002
 
 /** Try again: ask whether this module's own server is there now. The standing it reports is what redraws. */
 const knock = () => void probeServer()
+
+/** What a refused list says while Try again asks again. */
+export const TRYING = 'Trying…'
 
 /**
  * Which session this page was showing for a place, kept for as long as the
@@ -444,8 +448,13 @@ export function Sessions({
   /** This project's "Resume conversations cut off by a restart", by project; absent until read. */
   const [resume, setResume] = useState<{ project: string; on: boolean } | null>(null)
   const count = useRef(0)
-  /** The kehikot whose older entries this page has already asked the server to bring across to their key. */
+  /** The kehikot whose older entries this page has asked the server to bring across to their key, and those it did. */
   const brought = useRef(new Map<string, Promise<void>>())
+  const rekeyed = useRef(new Set<string>())
+  /** Try again pressed, and its asking not answered yet: "Trying…", with what was refused still under it. */
+  const [trying, setTrying] = useState(false)
+  const tryingNow = useRef(trying)
+  tryingNow.current = trying
   const standingOn = useRef(at)
   standingOn.current = at
 
@@ -463,9 +472,18 @@ export function Sessions({
       const { state: _was, since: _when, ...rest } = metered
       return said.state ? { ...rest, state: said.state, since: said.since } : rest
     }
-    return { ...read, sessions: read.sessions.map(now), others: read.others.map(now) }
+    /* The project's others are carried as read: nothing here draws what they are doing (`connected` reads this place's own). */
+    return { ...read, sessions: read.sessions.map(now) }
   }, [read, states, contexts])
   const view = id !== null ? (views.find((one) => one.n === shownBy[id]) ?? null) : null
+  /*
+   * The conversations whose state and context this page draws: this place's, and the one on screen. The feed says
+   * every running conversation's news, and in a project with hundreds of spaces nearly all of it is about others:
+   * drawing the whole page again for each of those made what was typed wait. Their news is let pass; the list
+   * carries their state whenever it is read again.
+   */
+  const drawn = useRef<ReadonlySet<string>>(new Set())
+  drawn.current = new Set([...(read?.sessions.map((one) => one.id) ?? []), ...(views.flatMap((one) => (one.session ? [one.session] : [])))])
   if (goTo) goTo.view.current = view?.session ?? null
 
   /* The canvas moved, or something changed that the list should reflect. */
@@ -475,7 +493,9 @@ export function Sessions({
   useEffect(() => {
     if (!project || !key) return
     let live = true
-    setRefusal(null)
+    /* Another place, or the list asked again: what was refused is not this answer — except on Try again, where it
+       stays under "Trying…" until the new answer replaces it. */
+    if (!tryingNow.current) setRefusal(null)
     /*
      * A host that names the kehikko by key: before the first read of a place
      * on it, what an older release filed under its row number is brought
@@ -489,17 +509,34 @@ export function Sessions({
     let ready: Promise<void> = Promise.resolve()
     if (on && keyed) {
       const which = `${project}\n${keyed}\n${on.kehikkoName}`
-      const asked = brought.current.get(which) ?? api.rekey(project, { key: keyed, name: on.kehikkoName, ...(on.kehikkoId === null ? {} : { id: on.kehikkoId }) })
-      if (!brought.current.has(which)) {
+      const known = brought.current.get(which)
+      const asked = known ?? api.rekey(project, { key: keyed, name: on.kehikkoName, ...(on.kehikkoId === null ? {} : { id: on.kehikkoId }) })
+      if (!known) {
         brought.current.set(which, asked)
-        asked.catch(() => brought.current.delete(which))
+        /* Only an asking that went through is kept; one that failed is let go, so the next read asks again. */
+        asked.then(
+          () => rekeyed.current.add(which),
+          () => brought.current.get(which) === asked && brought.current.delete(which),
+        )
       }
       ready = asked
     }
     ready
       .then(() => api.place(project, key, projectId))
-      .then((value) => live && setListing({ id: placeId({ projectPath: project, projectId, key }), value }))
-      .catch((error: unknown) => live && setRefusal(error instanceof Error ? error.message : String(error)))
+      .then((value) => {
+        if (!live) return
+        const read = placeId({ projectPath: project, projectId, key })
+        /* The same list read again is the same value: nothing below it is drawn again for a read that changed nothing. */
+        setListing((was) => (was && was.id === read && sameListing(was.value, value) ? was : { id: read, value }))
+        setRefusal(null)
+        setTrying(false)
+      })
+      .catch((error: unknown) => {
+        if (!live) return
+        /* The server's own sentence, the host's when it was the host that refused (`ask` reads it from the answer). */
+        setRefusal(error instanceof Error ? error.message : String(error))
+        setTrying(false)
+      })
     return () => {
       live = false
     }
@@ -556,6 +593,16 @@ export function Sessions({
     setStandings(({ [one.n]: _gone, ...rest }) => rest)
     setHows(({ [one.n]: _was, ...rest }) => rest)
     setMoves(({ [one.n]: _moved, ...rest }) => rest)
+  }
+
+  /**
+   * Try again, on a refused list: "Trying…" until the new answer, and never waiting on an earlier asking — one that
+   * failed, or one still hanging from before the refusal, is let go and asked afresh; only one that went through is kept.
+   */
+  const tryAgain = () => {
+    for (const which of [...brought.current.keys()]) if (!rekeyed.current.has(which)) brought.current.delete(which)
+    setTrying(true)
+    setAgain((n) => n + 1)
   }
 
   /** Put a session on screen for this place: null is a new one. `copy` is a person's answer to "it is open elsewhere". */
@@ -752,13 +799,19 @@ export function Sessions({
     return api.feed(framed, {
       /* The feed (re)opened: the server keeps what this page shows only while it is open. */
       attached: () => tellShowing.current(),
-      state: (stated) => setStates((all) => ({ ...all, [stated.session]: { state: stated.state, since: stated.since } })),
+      /* Only the conversations this page draws (`drawn`): news of the project's others changes nothing here. */
+      state: (stated) => {
+        if (drawn.current.has(stated.session)) setStates((all) => ({ ...all, [stated.session]: { state: stated.state, since: stated.since } }))
+      },
       /* A running session's context changed: what its line in the View menu says. */
-      context: (metered) => setContexts((all) => ({ ...all, [metered.session]: metered.context })),
+      context: (metered) => {
+        if (drawn.current.has(metered.session)) setContexts((all) => ({ ...all, [metered.session]: metered.context }))
+      },
       /* The server writes the whole list and says it again on every change and on arrival; this only
-         passes it on. The client drops an identical one and sends nothing to a host without the method. */
+         passes it on. The client drops an identical one and sends nothing to a host without the method.
+         An identical list is not drawn again here either. */
       activity: (items) => {
-        setDoings(items as ActivityItem[])
+        setDoings((was) => (sameItems(was, items as ActivityItem[]) ? was : (items as ActivityItem[])))
         told.current.hosted?.activity?.(items)
       },
       /* The project's record changed: the list is read again. When it was `/kehikot-here` connecting a
@@ -1091,9 +1144,13 @@ export function Sessions({
 
       {toldOpen && toldOpen.session === (view?.session ?? null) && <ToldPanel told={toldOpen.told} error={toldOpen.error} onClose={() => setToldOpen(null)} />}
 
-      {!cover && at && refusal && !view && (
-        <Cover state="refused" name={NAME} detail={refusal} onRetry={() => setAgain((n) => n + 1)} />
-      )}
+      {!cover && at && refusal && !view && (trying ? (
+        <Cover state="loading" name={NAME} detail={refusal}>
+          {TRYING}
+        </Cover>
+      ) : (
+        <Cover state="refused" name={NAME} detail={refusal} onRetry={tryAgain} />
+      ))}
 
       {/* No conversation is connected to this kehikko yet: one slim line above OpenCode — the new one
           started here becomes its own once spoken to, and one started elsewhere is connected by
