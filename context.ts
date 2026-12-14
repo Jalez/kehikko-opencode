@@ -243,14 +243,17 @@ function named(key: string, places: Places, started: NamedPlace): NamedPlace | n
 
 /**
  * File a conversation this module started under the place it was started at, when the record
- * files it nowhere and nobody said otherwise (see "The filing"). True when it was filed now.
+ * files it nowhere and nobody said otherwise (see "The filing"). True when nothing is left to file:
+ * filed now, or a sub-agent's thread whose conversation is filed already.
  */
-export async function autoFile(projectPath: string, place: NamedPlace, session: string, token: string, needs: ContextNeeds): Promise<boolean> {
+export async function autoFile(projectPath: string, place: NamedPlace, said: string, token: string, needs: ContextNeeds): Promise<boolean> {
   const read = readPlaces(projectPath)
-  if (!read.ok) return false
-  const entry = Object.hasOwn(read.value.sessions, session) ? read.value.sessions[session] : undefined
-  if (homeOf(read.value, session) || entry?.ignored || entry?.detached) return false
-  if (!(await needs.program.settled(projectPath, session, 0))) return false
+  if (!read.ok || leftAlone(read.value, said)) return false
+  /* What it settles as: a sub-agent's thread (a hook run inside it) is the conversation that spawned it. */
+  const session = await needs.program.settled(projectPath, said, 0)
+  if (!session) return false
+  /* A sub-agent's thread whose conversation is filed already, or kept out: nothing is left to file, nor to wait for. */
+  if (session !== said && leftAlone(read.value, session)) return true
   /* One token, one conversation: a conversation cleared into a new one in the same process is filed without it. */
   const free = !byToken(read.value, token)
   const before = ownOfKey(read.value, placeKey(place))
@@ -274,6 +277,12 @@ function notesPlace(projectPath: string, place: NamedPlace): NotesPlace {
     kehikko: kehikko ? { key: kehikko, ...(place.kehikkoName ? { name: place.kehikkoName } : {}) } : null,
     ...(place.space?.length ? { space: place.space.map((step) => ({ ...step })) } : {}),
   }
+}
+
+/** Filed already, or kept out of filing by a person: never filed by itself. */
+function leftAlone(places: Places, id: string): boolean {
+  const entry = Object.hasOwn(places.sessions, id) ? places.sessions[id] : undefined
+  return Boolean(homeOf(places, id) || entry?.ignored || entry?.detached)
 }
 
 const ownOfKey = (places: Places, key: string): string | null => (Object.hasOwn(places.places, key) ? (places.places[key]?.own ?? places.places[key]?.current ?? null) : null)

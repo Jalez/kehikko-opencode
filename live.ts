@@ -2490,16 +2490,21 @@ export class Runs {
    * modules placed on its kehikko. Null: run it as written.
    */
   async guard(session: string, token: string | null, call: unknown, direct: boolean): Promise<GuardAnswer | null | 'unknown'> {
-    return guard(
-      { session, token, call, direct },
-      {
-        program: this.program,
-        startedOf: (one) => this.startedOf(one),
-        host: (asked) => (this.options.place ?? hostPlace)(asked),
-        keptGuards: (one) => this.keptGuards(one),
-        keepGuards: (one, guards) => this.keepGuards(one, guards),
-      },
-    )
+    try {
+      return await guard(
+        { session, token, call, direct },
+        {
+          program: this.program,
+          startedOf: (one) => this.startedOf(one),
+          host: (asked) => (this.options.place ?? hostPlace)(asked),
+          keptGuards: (one) => this.keptGuards(one),
+          keepGuards: (one, guards) => this.keepGuards(one, guards),
+        },
+      )
+    } catch (error) {
+      this.log(`opencode: a guard could not be decided, the call runs as written — ${error instanceof Error ? error.message : String(error)}`)
+      return null
+    }
   }
 
   /** Where what the conversation behind a token was last told is kept: beside its kit while it runs. */
@@ -2743,9 +2748,11 @@ export class Runs {
    * three sides — the run's process (`track`), its background job (`movedOn`) and its own
    * `SessionStart` hook (`context`) — and done once.
    */
-  private async moveTo(run: Run, now: string, running?: Running): Promise<void> {
-    if (run.ended || now === run.settled || !this.program.isId(now)) return
-    if (!(await this.program.settled(run.projectPath, now, 0))) return
+  private async moveTo(run: Run, said: string, running?: Running): Promise<void> {
+    if (run.ended || said === run.settled || !this.program.isId(said)) return
+    /* What it settles as: a sub-agent's thread (a hook run inside it, a lock its process holds) is the conversation that spawned it. */
+    const now = await this.program.settled(run.projectPath, said, 0)
+    if (!now) return
     if (run.ended || now === run.settled) return
     const was = run.settled ?? run.id
     const continued = (await this.head(run.projectPath, was, running)) === now

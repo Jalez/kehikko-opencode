@@ -2748,6 +2748,16 @@ describe('a session started here knows its place and its kehikko’s modules, an
     expect(readKeptGuards(join(run.plugin!, 'kehikot', 'guards.json'))?.guards).toEqual([QUEUE_GUARD])
   })
 
+  test('a guard that cannot be decided lets the call run as written and says why in the log, never an error out of the plugin’s door', async () => {
+    const dir = project()
+    const { w, token } = await started(guarded(host([NOTES]), { down: false }), dir)
+    ;(w.runs as unknown as { startedOf: () => never }).startedOf = () => {
+      throw new Error('the record could not be read')
+    }
+    expect(await w.runs.guard(B, token, 'bun test', false)).toBeNull()
+    expect(w.logged.some((line) => line.includes('a guard could not be decided') && line.includes('the record could not be read'))).toBe(true)
+  })
+
   test('a session that outlived a restart is told once, at its next prompt, that its tools may be gone, how to hand work to the work queue the host names and how the person reconnects them', async () => {
     const dir = project()
     const lane: WorkQueue = { name: 'Lane Keeper', run: { test: "'/Users/x/Application Support/lanes/bin/lane' take --kind verify -- {command}" }, tool: 'lane_take', marks: [] }
@@ -3816,6 +3826,48 @@ describe('Compact and Clear: only at the prompt, only on a press', () => {
     expect(told.at(-1)).toBeNull()
     w.runs.told(dir, { key: placeKey(HERE), session: A })
     expect(told.at(-1)).toEqual({ key: placeKey(HERE), session: A })
+  })
+
+  test('a hook run inside a sub-agent names its thread: the run stays on the conversation that spawned it, and the thread is never filed', async () => {
+    const dir = project()
+    const w = world(TOLD)
+    w.records(dir, A, 'the parent')
+    const run = await w.runs.open(ask(dir, A), new Watcher())
+    if (!isRun(run)) throw new Error('not opened')
+    await settle()
+    expect(run.settled).toBe(A)
+    /* A sub-agent's thread has a record of its own, and settles as the conversation that spawned it. */
+    const child = 'ses_66666666666646668666666666666666'
+    w.records(dir, child, 'the sub-agent')
+    w.program.settled = async (_projectPath, id) => (id === child || id === A ? A : null)
+    expect(w.runs.heard(run.id, secretOf(w.ptys[0]!), 'PostToolUse', child)).toBe(true)
+    for (let tries = 0; tries < 8; tries += 1) await settle()
+    expect(run.settled).toBe(A)
+    expect(listed(dir)).toEqual([A])
+    const read = readPlaces(dir)
+    expect(read.ok && read.value.places[placeKey(HERE)]?.current).toBe(A)
+    expect(read.ok && Object.hasOwn(read.value.sessions, child)).toBe(false)
+  })
+
+  test('a hook run inside a sub-agent asks for its context under its thread: the thread is not filed where its conversation was started', async () => {
+    const dir = project()
+    const base = mkdtempSync(join(tmpdir(), 'kehikko-opencode-plugin-'))
+    made.push(base)
+    const w = world({ configures: true, doors: async () => [], configBase: base })
+    w.records(dir, A, 'the parent')
+    const run = await w.runs.open(ask(dir, A), new Watcher())
+    if (!isRun(run) || !run.token) throw new Error('not opened with a token')
+    await settle()
+    expect(run.settled).toBe(A)
+    /* A sub-agent's thread has a record of its own, and settles as the conversation that spawned it. */
+    const child = 'ses_66666666666646668666666666666666'
+    w.records(dir, child, 'the sub-agent')
+    w.program.settled = async (_projectPath, id) => (id === child || id === A ? A : null)
+    await w.runs.context('UserPromptSubmit', child, run.token)
+    for (let tries = 0; tries < 8; tries += 1) await settle()
+    expect(listed(dir)).toEqual([A])
+    const read = readPlaces(dir)
+    expect(read.ok && Object.hasOwn(read.value.sessions, child)).toBe(false)
   })
 
   test('after /clear and the run’s end, its token still names the conversation it was on, as its Inbox items did', async () => {
