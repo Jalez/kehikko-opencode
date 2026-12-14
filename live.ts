@@ -2214,12 +2214,13 @@ export class Runs {
 
   /**
    * Whether the project's other folders (folders.ts) are not the ones `run` was started with: a
-   * change the person made applies when the session restarts. Never for a view of a session started
+   * change the person made applies when the session restarts. Compared as a start gives them
+   * (`extraFolders` of its project, wherever it runs). Never for a view of a session started
    * elsewhere: it was given no folders of this module's.
    */
   foldersChanged(run: Run): boolean {
     if (run.what !== 'session' || run.ended || run.joined) return false
-    return !sameFolders(extraFolders(readSettings(run.projectPath).folders, run.cwd || run.projectPath), run.folders ?? [])
+    return !sameFolders(extraFolders(readSettings(run.projectPath).folders, run.projectPath), run.folders ?? [])
   }
 
   /**

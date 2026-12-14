@@ -2641,6 +2641,24 @@ describe('a conversation’s place, on every Kehikot door (protocol 2.4.0)', () 
     expect(viewer.said.at(-1)).toEqual({ session: A, folders: 'same' })
   })
 
+  test('a session started in a worktree is told nothing changed when the same folders are saved again: compared as its start gave them, by its project', async () => {
+    const dir = project()
+    execFileSync('git', ['init', '-q', '-b', 'main', dir])
+    execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'one'])
+    const tree = join(project(), 'wt')
+    execFileSync('git', ['-C', dir, 'worktree', 'add', '-q', '-b', 'space', tree])
+    /* The worktree itself listed beside the project: given by the project at the start, not by where the session runs. */
+    writeSettings(dir, { ...readSettings(dir), folders: [tree] })
+    const w = world({ configures: true, configBase: project(), doors: async () => null })
+    const viewer = new Watcher()
+    const run = (await w.runs.open({ ...ask(dir, null), folder: tree }, viewer)) as Run
+    await settle()
+    expect(run.cwd).toBe(tree)
+    expect(run.folders).toEqual([tree])
+    w.runs.settingsSaved(dir)
+    expect(viewer.said.at(-1)).toMatchObject({ folders: 'same' })
+  })
+
   test('a conversation that belongs to no kehikko is no Inbox item: the page of a kehikko with none says so instead', async () => {
     const dir = project()
     const other = project()
