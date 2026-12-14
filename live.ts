@@ -23,13 +23,13 @@ import { workFactsOf, askHost, messageDelivery, mintTicket, pasted, sameTicket, 
 import type { DeliveryState, MessageReadResult, RecordedPlaceResult, SessionFacts } from 'kehikot-module-protocol'
 import { DECISION_EVENT, wakeMessages, RESEARCH_COMPLETE_EVENT, STALLED_EVENT, TURN_EVENTS, TURN_KINDS, TURN_REMINDER, toldReply, turnEnd, turnQuestion, turnReminder, type TurnEnd, type TurnKind, type TurnReminder } from 'kehikot-module-protocol'
 
-import { emptyPrompt, promptAfter, typedByPerson, type Prompt } from 'kehikot-agent-kit/page/input'
+import { emptyPrompt, type Prompt } from 'kehikot-agent-kit/page/input'
 import { Gauges, contextOf, type Context, type Reported } from './meter.ts'
 import { placeKey, readPlaceKey, spaceOf } from './place.ts'
 import { type SpaceStep } from './spaces.ts'
 import { PERSON_FRAME, cutOffs, cutOffWords, lastPrompt, midTurn } from './cutoff.ts'
 import { LABEL_CHARS, PROGRAM, WORDS, headOf, home, learnSession, learnedSession, recordFile, type Able, type Active, type ActiveStatus, type Program, type Running, type State } from './program.ts'
-import { PLACE_TOKEN, recordedFolder, assign, attach, born, currentAt, listedAt, readsOnly, startedForSpace, byToken, follow, homeOf, isDetached, isPlaceless, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readRefusedFolders, readSettings, recordedIds, sighted, stayDetached, passToken, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places } from './record.ts'
+import { PLACE_TOKEN, recordedFolder, assign, attach, born, currentAt, listedAt, readsOnly, startedForSpace, byToken, follow, homeOf, isDetached, isPlaceless, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readRefusedFolders, readSettings, recordedIds, sighted, stayDetached, passToken, tokenFor, type NamedPlace, type PlaceEntry, type Places } from './record.ts'
 import { decisionReply, endReply, type AnswerWay, type Standing } from 'kehikot-agent-kit/serve/told'
 import { readKeptGuards, writeKeptGuards } from './restarted.ts'
 import { removeKit, sessionKit, sweepKits, writeUnguarded } from './skills.ts'
@@ -52,8 +52,9 @@ import { fenced, sayable } from 'kehikot-agent-kit/run/fence'
 export { type Fenced, fenced, sayable } from 'kehikot-agent-kit/run/fence'
 import { size, readPlace, placeOf } from 'kehikot-agent-kit/run/place'
 import { Watch, type Stated, type Unviewed, type WatchPort } from 'kehikot-agent-kit/run/watch'
+import { Viewers, type ViewersPort } from 'kehikot-agent-kit/run/viewers'
 export { placeName, readPlace, placeOf } from 'kehikot-agent-kit/run/place'
-import { type RecordedPlace, type Refusal, movedWord, runHome, elsewhereOf, sameProject as kitSameProject } from 'kehikot-agent-kit/run/project'
+import { type RecordedPlace, type Refusal, runHome, elsewhereOf, sameProject as kitSameProject } from 'kehikot-agent-kit/run/project'
 export { type RecordedPlace, type Refusal, movedWord, runHome, type Elsewhere, elsewhereOf } from 'kehikot-agent-kit/run/project'
 import { type ActivityRow, ACTIVITY_ITEMS, ACTIVITY_LABEL, ACTIVITY_DETAIL, ACTIVITY_STATE, ACTIVITY_ORDER, clip, endOf, needsYou } from 'kehikot-agent-kit/run/rows'
 export { type ActivityRow, endOf, needsYou } from 'kehikot-agent-kit/run/rows'
@@ -613,8 +614,8 @@ export interface Run {
   rested: boolean
   /** When the program was last asked which conversation this run's process is showing (see `track`). */
   trackedAt: number
-  /** The clock on an untouched, unrecorded run nobody is watching (see `UNTOUCHED_GRACE`). */
-  idle: ReturnType<typeof setTimeout> | null
+  /** The clock on an untouched, unrecorded run nobody is watching (see `UNTOUCHED_GRACE`): what cancels it. */
+  idle: (() => void) | null
   startedAt: number
   pty: Pty
   screen: Screen
@@ -1010,9 +1011,6 @@ export interface Showing {
   since: number
 }
 
-/** How many pages' places are kept at once: a bound on what anything on loopback with the ticket can grow. */
-const SHOWING_PAGES = 32
-
 /** Something following along: every change of state, and — when it asked for them — notices. */
 export interface Follower {
   /** Whether this one can pass a notice on to a host. */
@@ -1123,6 +1121,8 @@ export class Runs {
   private readonly watchEvery: number | null
   /** The background watch and what it recovers after a restart (the kit's `Watch`, over `watchPort`). */
   private readonly watched: Watch<Run, Places>
+  /** Who has a run on screen, the pages following along, and what a person's keys and looks do (the kit's `Viewers`, over `viewersPort`). */
+  private readonly viewed: Viewers<Run, Places, Follower, Notice, Showing>
   /**
    * The projects (resolved) whose places' background sessions are watched: every project a page or
    * an open has named since this server started. A project is named by the page framed in it, so
@@ -1176,6 +1176,7 @@ export class Runs {
     if (every !== null) setInterval(() => this.rest(), every).unref?.()
     this.watchEvery = options.watchEvery === undefined ? WATCH_EVERY : options.watchEvery
     this.watched = new Watch(this.watchPort(), { projects: this.projects, unviewed: this.unviewed, extras: this.extras })
+    this.viewed = new Viewers(this.viewersPort(), { followers: this.followers, activityIs: this.activityIs, held: this.held, stated: this.stated, showing: this.showing, feeding: this.feeding, projects: this.projects, unviewed: this.unviewed })
     const meterEvery = options.meterEvery === undefined ? METER_EVERY : options.meterEvery
     if (meterEvery !== null) setInterval(() => this.meters(), meterEvery).unref?.()
     this.workQueue = new WorkQueueLookup(options.services ?? (async () => []), options.services ? keptAt(join(configDirOf(options.configBase), 'work-queue.json')) : null, this.now)
@@ -1229,16 +1230,6 @@ export class Runs {
   /** Keep the record's `working` mark with what a conversation is doing (the kit's `markWorking`). */
   private markWorking(projectPath: string, id: string | null, state: State | null, held = true, waking = 0): void {
     this.watched.markWorking(projectPath, id, state, held, waking)
-  }
-
-  /** The person has the conversation on screen: its "resumed after a restart" line has been seen, and goes. */
-  private toldResumed(run: Run): void {
-    this.watched.toldResumed(run)
-  }
-
-  /** Ask now, if something is to be asked about and the clock runs, and then keep the clock. */
-  private kick(): void {
-    this.watched.kick()
   }
 
   /** Have the next asking due, if there is a view to ask about and none is due or under way. */
@@ -1310,6 +1301,39 @@ export class Runs {
       cutOffs: (tail) => cutOffs(tail),
       lastPrompt: (tail) => lastPrompt(tail),
       midTurn: (tail) => midTurn(tail),
+    }
+  }
+
+  /** What the kit's viewers need of this module: the watch's port, and the rest of what stays here. */
+  private viewersPort(): ViewersPort<Run, Places, Notice> {
+    return {
+      ...this.watchPort(),
+      grace: this.grace,
+      quiet: this.quiet,
+      stale: this.stale,
+      heldWait: this.heldWait,
+      escapedEnter: () => this.program.escapedEnter,
+      /* OpenCode takes `y` with no Enter: what answered a question went to it, not to the prompt. */
+      answersWithoutEnter: true,
+      isId: (id) => this.program.isId(id),
+      sameProject: (run, root, id) => sameProject(run, root, id),
+      sessions: () => this.sessions(),
+      activity: (project) => this.activity(project),
+      meter: (run, viewer) => this.meter(run, viewer),
+      readiness: (run) => this.readiness(run),
+      settle: (run) => this.settle(run),
+      foldersChanged: (run) => this.foldersChanged(run),
+      /* A task's brief: held whether or not it has been recorded, and asking the person something first until it is taken. */
+      holds: (run) => Boolean(run.briefed),
+      keeps: (run) => Boolean(run.briefed) && !hadTurn(run),
+      typed: (run, at) => run.reminder.person(at),
+      know: (projectPath) => this.watched.know(projectPath),
+      kick: () => this.watched.kick(),
+      keepWatching: () => this.watched.keepWatching(),
+      recount: (projectPath) => this.watched.recount(projectPath),
+      toldResumed: (run) => this.watched.toldResumed(run),
+      root: (projectPath) => projectRoot(projectPath),
+      sight: (projectPath, id, via, now, label) => sighted(projectPath, id, via, now, label),
     }
   }
 
@@ -1878,106 +1902,38 @@ export class Runs {
     return run
   }
 
-  /**
-   * Whether `run` is the project's at `root` (`sameProject`), and if it is and the project's folder
-   * has moved since, follow it there: what is recorded is written in the new folder from now on,
-   * the lists find it there, and its viewers are told that the program is still in the old one.
-   * The process is not touched: it is never ended or restarted here.
-   */
+  /** Whether `run` is the project's at `root`, following its folder when it moved (the kit's `claim`). */
   claim(run: Run, root: string, id: string | null = null): boolean {
-    if (run.what !== 'session' || !sameProject(run, root, id)) return false
-    if (!run.projectId && id) run.projectId = id
-    if (run.projectPath === root) return true
-    this.log(`opencode: the project of ${run.settled ?? run.id} moved from ${run.projectPath} to ${root}; the session runs on, started in ${run.cwd}`)
-    run.projectPath = root
-    for (const viewer of run.viewers) viewer.say({ session: run.settled ?? run.id, ...movedWord(run) })
-    this.changed()
-    return true
+    return this.viewed.claim(run, root, id)
   }
 
-  /**
-   * A conversation this module did not start was reported in a project — by
-   * OpenCode's own hooks or its processes by `--session` in `ps`, `active` in program.ts. Recorded as not yet
-   * assigned (one this module runs, or one that belongs somewhere, is left as
-   * it is), and every page following that project reads its list again.
-   */
+  /** A conversation this module did not start was reported in a project: listed as not yet assigned (the kit's `sighted`). */
   sighted(projectPath: string, id: string, via: 'hook' | 'agents', label = ''): boolean {
-    if (!this.program.isId(id)) return false
-    if ([...this.runs.values()].some((run) => run.id === id || run.settled === id)) return false
-    const root = projectRoot(projectPath)
-    if (!root.ok) return false
-    const before = readPlaces(root.value)
-    const written = sighted(root.value, id, via, this.now(), label)
-    if (!written.ok) return false
-    const was = before.ok ? JSON.stringify(before.value.sessions[id] ?? null) : ''
-    if (JSON.stringify(written.value.sessions[id] ?? null) === was) return false
-    this.log(`opencode: ${id} was reported started in ${root.value} (${via}); it is listed there as not yet assigned`)
-    this.projects.add(root.value)
-    this.changed()
-    for (const follower of this.followers) if (!follower.project || follower.project === root.value) follower.sessions?.(root.value)
-    return true
+    return this.viewed.sighted(projectPath, id, via, label)
   }
 
-  /**
-   * What a framed page has open, as it says (`POST /api/showing`): its project, the place it
-   * stands on, and whether an OpenCode container is on the open kehikko. Kept until the page says
-   * otherwise or its last feed closes (`feeds`); what `/kehikot-here` takes as "on screen".
-   */
+  /** What a framed page has open, as it says (`POST /api/showing`; the kit's `show`). */
   show(page: string, showing: Omit<Showing, 'since'> | null): boolean {
-    if (!showing) {
-      this.showing.delete(page)
-      return false
-    }
-    /* Only while the page's feed is open: that is what says the page is there. A page whose feed is
-       not open yet says it again as the feed opens; one that has gone leaves nothing behind. */
-    if (!this.feeding.has(page)) return false
-    while (this.showing.size >= SHOWING_PAGES && !this.showing.has(page)) this.showing.delete(this.showing.keys().next().value!)
-    this.showing.set(page, { ...showing, since: this.now() })
-    return true
+    return this.viewed.show(page, showing)
   }
 
-  /**
-   * A page's feed opened (`GET /api/feed?page=…`): what it says it shows is kept until the last of
-   * its feeds closes. Counted, so that an old connection whose close arrives after the page opened
-   * a new one does not forget what the new one said. Returns the close.
-   */
+  /** A page's feed opened (`GET /api/feed?page=…`): what it shows is kept until its last feed closes (the kit's `feeds`). Returns the close. */
   feeds(page: string): () => void {
-    this.feeding.set(page, (this.feeding.get(page) ?? 0) + 1)
-    let closed = false
-    return () => {
-      if (closed) return
-      closed = true
-      const left = (this.feeding.get(page) ?? 1) - 1
-      if (left > 0) return void this.feeding.set(page, left)
-      this.feeding.delete(page)
-      this.showing.delete(page)
-    }
+    return this.viewed.feeds(page)
   }
 
   unshow(page: string): void {
-    this.showing.delete(page)
+    this.viewed.unshow(page)
   }
 
-  /** The places a page has on screen in this project (resolved), with an OpenCode container there: the latest first, one per place. */
+  /** The places a page has on screen in this project, with this module's container there (the kit's `showingIn`). */
   showingIn(projectPath: string): Showing[] {
-    const seen = new Set<string>()
-    return [...this.showing.values()]
-      .filter((one) => one.onScreen && one.projectPath === projectPath)
-      .sort((a, b) => b.since - a.since)
-      .filter((one) => (seen.has(one.key) ? false : (seen.add(one.key), true)))
+    return this.viewed.showingIn(projectPath)
   }
 
-  /**
-   * Every page following this project reads its list again: the record changed under it. `assigned`
-   * is `/kehikot-here` having connected a conversation to a place: the page on that place puts it on screen.
-   */
+  /** Every page following this project reads its list again (the kit's `told`). */
   told(projectPath: string, assigned?: { key: string; session: string }): void {
-    this.changed()
-    /* A conversation a run here has already followed to (a `/clear` in it): its page knows from the
-       run's own socket, and is not to be switched to it as if it had been connected from elsewhere —
-       that would open a second view of the same session. */
-    const followed = assigned && [...this.runs.values()].some((run) => run.what === 'session' && !run.ended && run.settled === assigned.session)
-    for (const follower of this.followers) if (!follower.project || follower.project === projectPath) follower.sessions?.(projectPath, followed ? undefined : assigned)
+    this.viewed.told(projectPath, assigned)
   }
 
   /** The projects this server has been told of (by a page, an open or a report), resolved. */
@@ -2647,7 +2603,7 @@ export class Runs {
     run.pty.onExit(({ exitCode }) => {
       run.ended = true
       removeKit(run.plugin)
-      if (run.idle) clearTimeout(run.idle)
+      run.idle?.()
       this.runs.delete(run.id)
       /* Gone: no state to show for it, and nothing held about it is still true. */
       if (run.what === 'session') {
@@ -2714,94 +2670,15 @@ export class Runs {
     run.screen.dispose()
   }
 
-  /**
-   * Put a viewer on a run: the screen as it stands, then everything after.
-   *
-   * The screen is asked for from inside the emulator's own write queue, so
-   * what is sent is everything the pty said up to this moment. What the pty
-   * says between this call and the screen being taken is not in it — it is
-   * queued behind the marker — so it is kept for this viewer (`joining`) and
-   * sent right behind the screen, and only then does the viewer follow along:
-   * nothing twice and nothing missed. A viewer that leaves before its screen
-   * is taken is sent nothing and is never added. Then the pty is
-   * told this viewer's size, which is also what makes a full-screen program
-   * redraw itself for the window it is now in.
-   */
+  /** Put a viewer on a run: the screen as it stands, then everything after (the kit's `attach`). */
   attach(run: Run, viewer: Viewer, cols: number, rows: number, how: 'new' | 'resumed' | 'attached' | 'background' | 'copy' | 'install', watched = true): void {
-    if (run.idle) clearTimeout(run.idle)
-    run.idle = null
-    viewer.say({
-      opened: how,
-      session: run.what === 'session' ? (run.settled ?? run.id) : null,
-      label: run.label,
-      exists: Boolean(run.settled),
-      state: run.state,
-      since: run.stateSince,
-      /* What this run is, for as long as it is on screen: a view of a session
-         running in the background, a copy beside another process, or one
-         resumed without the program having been asked. */
-      ...(run.joined && !run.owned ? { background: elsewhereOf(run.joined) } : {}),
-      ...(run.copyOf ? { copyOf: elsewhereOf(run.copyOf) } : {}),
-      ...(run.unchecked ? { unchecked: run.unchecked } : {}),
-      ...(run.leftOut ? { leftOut: run.leftOut } : {}),
-      /* The project's folder was renamed while it ran: the program still has the old one. */
-      ...(run.what === 'session' && movedWord(run).moved ? movedWord(run) : {}),
-      /* The person changed the project's other folders since it started: they apply when it restarts. */
-      ...(this.foldersChanged(run) ? { folders: 'changed' } : {}),
-    })
-    /* On screen until the page says otherwise: a view connects when it is shown, unless its
-       opening said it is not (behind another view, or on a page the host keeps hidden). */
-    if (watched) {
-      run.looking.add(viewer)
-      this.opened(run)
-      if (run.what === 'session') {
-        this.toldResumed(run)
-        this.saw(run)
-      }
-    }
-    /* The same viewer attaching again replaces its own wait rather than adding a second. */
-    run.viewers.delete(viewer)
-    const since: string[] = []
-    run.joining.set(viewer, since)
-    run.screen.write('', () => {
-      if (run.joining.get(viewer) !== since) return
-      run.joining.delete(viewer)
-      if (run.ended) return
-      const screen = run.screen.serialize()
-      if (screen) viewer.output(screen)
-      for (const chunk of since) viewer.output(chunk)
-      run.viewers.add(viewer)
-      this.resize(run, cols, rows)
-      void this.meter(run, viewer)
-    })
+    this.viewed.attach(run, viewer, cols, rows, how, watched)
   }
 
-  /**
-   * The page says whether this viewer has the run on screen. A view mounted
-   * behind another keeps following, and is not somebody looking.
-   */
+  /** The page says whether this viewer has the run on screen (the kit's `look`). */
   look(run: Run, viewer: Viewer, looking: boolean): void {
-    if (run.ended) return
-    if (looking) {
-      run.looking.add(viewer)
-      this.opened(run)
-      this.toldResumed(run)
-      this.saw(run)
-      return
-    }
-    if (run.looking.delete(viewer) && run.looking.size === 0) this.left(run)
+    this.viewed.look(run, viewer, looking)
   }
-
-  /**
-   * A person opened the session: its subagents' finished research is in front of them, and those
-   * items go — the rule every finished item of the session follows.
-   */
-  private opened(run: Run): void {
-    if (!run.found.length) return
-    run.found = []
-    this.changed()
-  }
-
 
   /** How the turns of conversations this module does not run ended (`tellAdopted`), by session: an Inbox line each. */
   private readonly toldAdopted = new Map<string, ActivityRow>()
@@ -2947,45 +2824,14 @@ export class Runs {
     this.changed()
   }
 
-  /**
-   * A person has it on screen: what it is waiting for is in front of them, and its Inbox line goes.
-   * Kept in the record while it waits (`looked`), so that a restart does not bring the line back.
-   * Written whether or not it was already seen in memory: this is the one path a look always takes.
-   */
-  private saw(run: Run): void {
-    this.keepLooked(run)
-    if (run.seen) return
-    run.seen = true
-    if (run.state === 'needs-you') this.changed()
-  }
-
-  /**
-   * Write that a person had this needs-you conversation on screen (`looked`), once per question.
-   * Every place `seen` becomes true for one waiting calls it: a seen held only in memory is lost to
-   * a restart, the view ending, or a state flap, and the line comes back (`needsYou`).
-   */
+  /** Write that a person had this needs-you conversation on screen (the kit's `keepLooked`). */
   private keepLooked(run: Run): void {
-    if (run.state !== 'needs-you' || !run.settled) return
-    const at = new Date(this.now()).toISOString()
-    const written = markSession(run.projectPath, run.settled, (entry) => {
-      if (entry.looked) return false
-      entry.looked = at
-      return true
-    })
-    if (!written.ok) this.log(`opencode: ${written.error}`)
+    this.viewed.keepLooked(run)
   }
 
-  /** Whether the record says a person had this conversation on screen while it was waiting for them (`saw`). */
+  /** Whether the record says a person had this conversation on screen while it waited (the kit's `lookedAt`). */
   private lookedAt(projectPath: string, id: string | null): boolean {
-    if (!id) return false
-    const read = readPlaces(projectPath)
-    return read.ok && Boolean(read.value.sessions[id]?.looked)
-  }
-
-  /** The last person looking at it looked away. */
-  private left(run: Run): void {
-    run.stirredAt = this.now()
-    run.attendedAt = run.stirredAt
+    return this.viewed.lookedAt(projectPath, id)
   }
 
   /**
@@ -3078,38 +2924,9 @@ export class Runs {
    * Nothing is raised about a session somebody is looking at — they saw it —
    * and a session that has spent its ration (`NOTICES_AT_ONCE`) waits.
    */
-  /**
-   * Since when a conversation has been in `state`: when it was first seen there, kept for as long
-   * as it stays there. Its Inbox item's `since` is this, so the same state said again is the same
-   * item and never news again — whichever of a view (a run) or the background sweep (`Unviewed`)
-   * says it, and after this module restarts (the record's `stated`). Only a move to another state
-   * starts a new `since`.
-   */
+  /** Since when a conversation has been in `state` (the kit's `entered`). */
   private entered(projectPath: string, id: string | null, state: State | null): number {
-    const now = this.now()
-    if (!id || state === null) return now
-    const kept = this.stated.get(id)
-    if (kept) {
-      if (kept.state === state) return kept.since
-    } else {
-      /* Nothing in memory: this module started since. The record says what it last saw. */
-      const read = readPlaces(projectPath)
-      const recorded = read.ok ? read.value.sessions[id]?.stated : undefined
-      if (recorded && recorded.state === state && recorded.since <= now) {
-        this.stated.set(id, recorded)
-        return recorded.since
-      }
-    }
-    this.stated.set(id, { state, since: now })
-    /* Bounded: the oldest is forgotten first, and its record still holds it. */
-    if (this.stated.size > 4096) this.stated.delete(this.stated.keys().next().value!)
-    const written = markSession(projectPath, id, (entry) => {
-      if (entry.stated?.state === state && entry.stated.since === now) return false
-      entry.stated = { state, since: now }
-      return true
-    })
-    if (!written.ok) this.log(`opencode: ${written.error}`)
-    return now
+    return this.viewed.entered(projectPath, id, state)
   }
 
   private become(run: Run, state: State | null): void {
@@ -3222,188 +3039,38 @@ export class Runs {
     if (this.held.length > NOTICES_HELD) this.held.shift()
   }
 
-  /**
-   * Follow along: told every change of state from now on, and — a moment
-   * later (`HELD_WAIT`) — handed the notices nobody was there for: those
-   * that are still true then, which is to say the session is still in that
-   * state and still on nobody's screen. Returns the function that stops
-   * following.
-   */
+  /** Follow along: every change of state, and the notices nobody was there for (the kit's `subscribe`). Returns the stop. */
   subscribe(follower: Follower): () => void {
-    this.followers.add(follower)
-    const rows = this.activity(follower.project ?? null)
-    this.activityIs.set(follower, JSON.stringify(rows))
-    follower.activity?.(rows)
-    for (const run of this.sessions()) {
-      if (run.state) follower.state({ session: run.settled ?? run.id, state: run.state, since: run.stateSince })
-    }
-    for (const one of this.unviewed.values()) {
-      if (one.state) follower.state({ session: one.session, state: one.state, since: one.since })
-    }
-    const hand = () => {
-      if (!this.followers.has(follower)) return
-      for (const notice of this.held.splice(0)) {
-        const run = this.find(notice.session)
-        if (run ? run.state === notice.state && run.looking.size === 0 && !run.seen : this.unviewed.get(notice.session)?.state === notice.state) follower.notice(notice)
-      }
-    }
-    if (follower.notices && this.held.length) {
-      if (this.heldWait > 0) setTimeout(hand, this.heldWait).unref?.()
-      else hand()
-    }
-    /* The background sessions of the places were not asked about while nobody followed. */
-    if (follower.project) this.know(follower.project)
-    if (this.followers.size === 1) this.kick()
-    else this.keepWatching()
-    return () => {
-      this.followers.delete(follower)
-      this.activityIs.delete(follower)
-    }
+    return this.viewed.subscribe(follower)
   }
 
-  /**
-   * Put away the sessions that are done and that nobody is looking at
-   * (see `QUIET_REST`). Called on a clock; returns the ones it ended.
-   *
-   * What decides is what the session's program has said it is doing:
-   *
-   *  - `working`, `needs-you`: never. Not after an hour and not after a day.
-   *    One is an agent mid-task; the other holds a question whose answer
-   *    exists nowhere but in that process.
-   *  - `finished`: once it has been finished, and left alone, for the whole
-   *    time. Counted from the turn ending, the last thing a person typed, or
-   *    the last person looking away, whichever is latest. What it prints at
-   *    its prompt does not start the clock again.
-   *  - nothing known — a copy too old to report, or one whose reports do not
-   *    arrive: the rule there was before, silence for the whole time.
-   *
-   * Never one somebody has on screen, and never the installer. Nothing is
-   * recorded and nothing is said to a person: a viewer still following from
-   * behind another view is told `rested` and lets go, and the place resumes
-   * the session when it is next opened.
-   *
-   * This is also where a `working` that has outlived its evidence is taken
-   * back (see `STALE_WORK`).
-   */
+  /** Put away the sessions that are done and that nobody is looking at (the kit's `rest`); returns the ones it ended. */
   rest(): Run[] {
-    const put: Run[] = []
-    for (const run of this.runs.values()) {
-      if (run.what !== 'session' || run.ended || run.rested) continue
-      /* Not a view of a background session: the program is asked what that one is doing (`watch`). */
-      if (run.state === 'working' && !run.joined && this.now() - run.printedAt >= this.stale) {
-        this.log(`opencode: ${run.settled ?? run.id} was working and has printed nothing for ${Math.round((this.now() - run.printedAt) / 60_000)} min — its state is no longer known`)
-        this.become(run, null)
-      }
-      if (run.looking.size > 0 || run.state === 'working' || run.state === 'needs-you') continue
-      /* A turn that ended with background work still running (a server, a watcher, a build) is not a
-         session that is done: putting it away would kill that work. It goes on being kept until the
-         program says otherwise — its next turn ends with the count — or a person ends it. */
-      if (run.background > 0) continue
-      /* A task's conversation that has not taken its brief is asking the person something first: ended, the brief goes with it. */
-      if (run.briefed && !hadTurn(run)) continue
-      const finished = run.state === 'finished'
-      const quietFor = this.now() - (finished ? Math.max(run.stateSince, run.attendedAt) : run.stirredAt)
-      if (quietFor < this.quiet) continue
-      run.rested = true
-      this.log(
-        `opencode: put away ${run.settled ?? run.id}, which nobody was looking at and which had ${finished ? 'been finished' : 'printed nothing'} for ${Math.round(quietFor / 60_000)} min — its place resumes it`,
-      )
-      kill(run.pty)
-      put.push(run)
-    }
-    return put
+    return this.viewed.rest()
   }
 
+  /** A viewer left; an untouched run nobody is watching is let go after the grace (the kit's `detach`). */
   detach(run: Run, viewer: Viewer): void {
-    run.viewers.delete(viewer)
-    run.joining.delete(viewer)
-    if (run.looking.delete(viewer) && run.looking.size === 0) this.left(run)
-    /* Never one started with a task's brief: it holds that, whether or not it has been recorded yet. */
-    if (run.what !== 'session' || run.ended || run.viewers.size + run.joining.size > 0 || run.touched || run.settled || run.briefed || run.idle) return
-    run.idle = setTimeout(() => {
-      run.idle = null
-      if (run.ended || run.viewers.size + run.joining.size > 0 || run.touched) return
-      /* Asked once more: the program may have recorded it since. */
-      void this.settle(run)
-        .catch(() => {})
-        .then(() => {
-          if (run.ended || run.viewers.size + run.joining.size > 0 || run.touched || run.settled) return
-          this.log(`opencode: ended ${run.id}, which nobody had typed into and nobody was looking at`)
-          kill(run.pty)
-        })
-    }, this.grace)
-    run.idle.unref?.()
+    this.viewed.detach(run, viewer)
   }
 
   resize(run: Run, cols: number, rows: number): void {
-    if (run.ended) return
-    try {
-      run.pty.resize(cols, rows)
-      run.screen.resize(cols, rows)
-    } catch {
-      /* A resize the pty refuses is dropped rather than ending somebody's session over a number. */
-    }
+    this.viewed.resize(run, cols, rows)
   }
 
-  /**
-   * Hand the program what the page's emulator sent. All of it reaches the
-   * program — its questions have to be answered — and only what a person
-   * typed marks the session as typed into (see `input.ts`).
-   */
+  /** Hand the program what the page's emulator sent (the kit's `type`). */
   type(run: Run, data: string): void {
-    if (run.ended) return
-    /* Kehikot is typing its own line at the prompt: the person's keys wait for its submit key (#751). */
-    if (run.holding && typedByPerson(data)) {
-      run.holding.push(data)
-      return
-    }
-    if (typedByPerson(data)) {
-      run.touched = true
-      run.stirredAt = this.now()
-      run.reminder.person(run.stirredAt)
-      run.attendedAt = run.stirredAt
-      run.typedAt = run.stirredAt
-      /* What is at its prompt now, counted: what Compact and Clear wait on (see `readiness`). */
-      const before = run.what === 'session' ? this.readiness(run) : null
-      run.prompt = promptAfter(run.prompt, data, this.now(), this.program.escapedEnter)
-      if (run.what === 'session' && this.readiness(run) !== before) void this.meter(run)
-      /* The program reports a question being asked and never one being
-         answered (program.ts). A person typing into a session that was
-         waiting for them is that answer. A lone Esc is the exception: it
-         dismisses the question without answering it, and the session still
-         needs them. */
-      if (run.state === 'needs-you' && data !== '\x1b') {
-        /* What answered it went to the question, not to the prompt (OpenCode takes `y` with no Enter). */
-        run.prompt = { chars: 0, sentAt: this.now() }
-        this.become(run, 'working')
-      }
-      /* The person sent what they typed, to the prompt: the decision it was waiting on them for is answered. */
-      if (run.prompt.sent) this.answered(run)
-    }
-    run.pty.write(data)
+    this.viewed.type(run, data)
   }
 
-  /** The person answered the session: the decision it was waiting on goes, here and in the record. */
+  /** The person answered the session: the decision it was waiting on goes (the kit's `answered`). */
   private answered(run: Run): void {
-    run.decision = null
-    if (run.settled) this.keepDecision(run.projectPath, run.settled, null)
-    else this.changed()
+    this.viewed.answered(run)
   }
 
-  /**
-   * Keep a conversation's question in its record (`decision`), or take it away (null): from there it
-   * is said when no run of it is (put away, after a restart). Nothing is started or typed for it.
-   */
+  /** Keep a conversation's question in its record, or take it away (the kit's `keepDecision`). */
   private keepDecision(projectPath: string, id: string, decision: (TurnEnd & { at: number }) | null): void {
-    const kept: KeptDecision | null = decision?.asks ? { at: decision.at, text: decision.asks.text, choices: [...decision.asks.choices] } : null
-    const written = markSession(projectPath, id, (entry) => {
-      if (JSON.stringify(entry.decision ?? null) === JSON.stringify(kept)) return false
-      if (kept) entry.decision = kept
-      else delete entry.decision
-      return true
-    })
-    if (!written.ok) this.log(`opencode: ${written.error}`)
-    this.recount(projectPath)
+    this.viewed.keepDecision(projectPath, id, decision)
   }
 
   /**
