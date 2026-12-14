@@ -291,6 +291,7 @@ describe('the words for a session that is open somewhere else', () => {
     expect(copy?.means).toContain('Opened here while another OpenCode process has it (an OpenCode process in a terminal, an editor or the OpenCode app, process 82070')
     expect(standingWords({ unchecked: 'too-old' }, 'OpenCode', NOW)?.means).toBe('Resumed without checking whether it is already open somewhere else: this OpenCode cannot be asked. Update it to have that checked.')
     expect(standingWords({ unchecked: 'failed' }, 'OpenCode', NOW)?.means).toContain('could not be asked')
+    expect(standingWords({ leftOut: ['/x is refused.'] }, 'OpenCode', NOW)).toEqual({ word: 'folders left out', means: 'Not given to this session: /x is refused.' })
   })
 })
 

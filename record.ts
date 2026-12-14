@@ -5,6 +5,7 @@ import { KEHIKOT_DIR, kehikotDir, messageChoicesSchema, moduleDir, moduleFile, t
 
 import type { CutOff } from './cutoff.ts'
 import { DEFAULTS, settingsOf, type Settings } from './settings.ts'
+import { refusedFolders } from './folders.ts'
 export type { Settings } from './settings.ts'
 import { ID } from './manifest.ts'
 import type { SpaceStep } from './spaces.ts'
@@ -766,6 +767,18 @@ export function readSettings(projectPath: string | null | undefined): Settings {
     return settingsOf(JSON.parse(readFileSync(file.value, 'utf8')))
   } catch {
     return { ...DEFAULTS, folders: [] }
+  }
+}
+
+/** Why each folder on the project's list that is refused is refused (folders.ts): what a session started now is told it was not given. */
+export function readRefusedFolders(projectPath: string | null | undefined): string[] {
+  const file = fileFor(projectPath, false, SETTINGS)
+  if (!file.ok || !existsSync(file.value)) return []
+  try {
+    const said = JSON.parse(readFileSync(file.value, 'utf8')) as { folders?: unknown } | null
+    return refusedFolders(said?.folders)
+  } catch {
+    return []
   }
 }
 
