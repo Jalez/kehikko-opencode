@@ -11,7 +11,7 @@ import { expectAgentConformance } from 'kehikot-module-protocol/testing'
  * shows ANY conversation this module keeps — here one placed in a project's record that no task started — lands when
  * the host greets it and sends `kehikot.opened` with `go`, and takes what is typed. The page is the real `App` at the view's address,
  * its server the real door (`/api/tasks/view` through the page's ticket), its terminal the real `TerminalView` with a
- * stand-in emulator and socket (the pattern of `terminal-view.test.tsx`).
+ * stand-in emulator and socket (the pattern of the kit's `terminal-view.test.tsx`).
  */
 
 const emulators: FakeTerminal[] = []
@@ -71,7 +71,7 @@ mock.module('@xterm/addon-fit', () => ({ FitAddon: FakeFit }))
 mock.module('@xterm/addon-search', () => ({ SearchAddon: FakeSearch }))
 mock.module('@xterm/xterm/css/xterm.css', () => ({}))
 /* `sessions.test.tsx` stands a fake in for the terminal view, and bun's `mock.module` holds for the whole run: the
-   page here gets the real one (by a specifier of its own, as `terminal-view.test.tsx` does). */
+   page here gets the real one (by a specifier of its own). */
 const real = '../src/view/terminal-view.tsx?real'
 const realTerminal = (await import(real)) as typeof import('../src/view/terminal-view.tsx')
 mock.module('../src/view/terminal-view.tsx', () => realTerminal)

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 /*
  * What this module takes from `kehikot-agent-kit`. The kit's own tests are the kit's; what it does here
- * is in `terminal-view.test.tsx` (the socket let go of, one resize for a box that moved, the emulator
+ * is in the kit's `terminal-view.test.tsx`, with the view (the socket let go of, one resize for a box that moved, the emulator
  * moved and never refitted) and `page-builds.test.ts` (it is in the page). This is the rest.
  */
 
