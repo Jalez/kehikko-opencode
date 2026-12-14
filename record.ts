@@ -10,15 +10,16 @@ export type { Settings } from './settings.ts'
 import { ID } from './manifest.ts'
 import type { SpaceStep } from './spaces.ts'
 import { folderOf } from 'kehikot-agent-kit/serve/folder'
-import { foldPlaces, letGoOf, writtenPlaces } from 'kehikot-agent-kit/record/places'
+import { foldPlaces, writtenPlaces } from 'kehikot-agent-kit/record/places'
 import { HeldWrites, writeWhenChanged, type TextFiles } from 'kehikot-agent-kit/record/quiet'
 import { RecordReads, currentAt, listedAt } from 'kehikot-agent-kit/record/reads'
 
 /* Which places list a conversation, and which last opened it: indexed once per version of the record. */
 export { currentAt, listedAt }
 import { restartOf } from 'kehikot-agent-kit/record/restart'
+import { belonging, beside, isDetached, type BornAbout, type AssignOptions } from 'kehikot-agent-kit/record/belong'
 
-import { isKehikkoKey, placeKey, readPlaceKey, sortedParts, spaceKeyOf, type Place } from './place.ts'
+import { isKehikkoKey, placeKey, readPlaceKey, spaceKeyOf, type Place } from './place.ts'
 import type { NamedPlace } from 'kehikot-agent-kit/run/place'
 export type { NamedPlace } from 'kehikot-agent-kit/run/place'
 
@@ -330,27 +331,11 @@ export function attach(
   now = Date.now(),
 ): Result<Places> {
   return change(projectPath, (places) => {
-    const key = placeKey(place)
-    const was = Object.hasOwn(places.places, key) ? places.places[key] : undefined
-    places.places[key] = {
-      epic: place.epic,
-      parts: sortedParts(place.parts),
-      kehikko: beside(place.kehikko, place.kehikkoName ?? was?.kehikko?.name ?? '', place.kehikkoId ?? was?.kehikko?.id),
-      sessions: was?.sessions.includes(id) ? was.sessions : [...(was?.sessions ?? []), id],
-      /* What was opened here last is what opens here next. */
-      current: id,
-      /* Viewing a conversation here does not make it the place's own: that is a person's say (`assign`). */
-      ...(was?.own ? { own: was.own } : {}),
-    }
+    /* What was opened here last is what opens here next. Viewing a conversation here does not make it the
+       place's own: that is a person's say (`assign`). */
+    kit.listAt(places, place, id)
     describe(places, id, about, now)
   })
-}
-
-/** The kehikko as it is written beside a key: tagged the way the place is, with the id as a note when keyed. */
-function beside(kehikko: Place['kehikko'], name: string, seen?: number): PlaceEntry['kehikko'] {
-  if (kehikko === null) return null
-  if ('id' in kehikko) return { id: kehikko.id, name }
-  return typeof seen === 'number' && Number.isSafeInteger(seen) ? { key: kehikko.key, id: seen, name } : { key: kehikko.key, name }
 }
 
 /**
@@ -551,26 +536,10 @@ export function born(
   place: NamedPlace,
   id: string,
   token: string | null,
-  about: { label?: string; lastActive?: number; step?: { module: string; epic: string; id: string }; prepare?: boolean; task?: boolean; title?: string; folder?: string | null } = {},
+  about: BornAbout = {},
   now = Date.now(),
 ): Result<Places> {
-  return change(projectPath, (places) => {
-    describe(places, id, about, now)
-    const entry = places.sessions[id]!
-    if (token && PLACE_TOKEN.test(token)) entry.token = token
-    if (about.step) entry.step = { module: about.step.module, epic: about.step.epic, id: about.step.id }
-    if (about.prepare) entry.prepare = true
-    if (about.task) entry.task = true
-    if (about.title) entry.title = about.title
-    const folder = folderOf({ folder: about.folder }).folder
-    if (folder) entry.folder = folder
-    /* A disconnected one opened again at a place is not started there: it stays disconnected. */
-    if (isDetached(places, id)) return
-    listAt(places, place, id)
-    const key = placeKey(place)
-    if (!entry.home) entry.home = key
-    if (!places.places[key]!.own) places.places[key]!.own = id
-  })
+  return change(projectPath, (places) => kit.born(places, place, id, token, about, now))
 }
 
 /**
@@ -583,21 +552,10 @@ export function assign(
   projectPath: string | null | undefined,
   place: NamedPlace,
   id: string,
-  options: { own?: boolean; label?: string; lastActive?: number; leaving?: string | null } = {},
+  options: AssignOptions = {},
   now = Date.now(),
 ): Result<Places> {
-  return change(projectPath, (places) => {
-    listAt(places, place, id)
-    const key = placeKey(place)
-    describe(places, id, { label: options.label, lastActive: options.lastActive }, now)
-    places.sessions[id]!.home = key
-    /* Re-filed from another place (`bring` with a `from`, Jalez/kehikko#817): that place lets it go. */
-    if (options.leaving && options.leaving !== key) letGoOf(places, id, options.leaving)
-    /* Assigning one that was said to be no Kehikot conversation is the person changing their mind. */
-    delete places.sessions[id]!.ignored
-    delete places.sessions[id]!.detached
-    if (options.own || !places.places[key]!.own) places.places[key]!.own = id
-  })
+  return change(projectPath, (places) => kit.assign(places, place, id, options, now))
 }
 
 /** A conversation this module did not start, reported by OpenCode: listed as not yet assigned until somebody says. */
@@ -624,20 +582,6 @@ export function tokenFor(projectPath: string | null | undefined, id: string, fre
     places.sessions[id]!.token = token
   })
   return written.ok ? token : null
-}
-
-/** The place's entry with `id` in its list, made when there is none: what `attach` does, without the `current`. */
-function listAt(places: Places, place: NamedPlace, id: string): void {
-  const key = placeKey(place)
-  const was = Object.hasOwn(places.places, key) ? places.places[key] : undefined
-  places.places[key] = {
-    epic: place.epic,
-    parts: sortedParts(place.parts),
-    kehikko: beside(place.kehikko, place.kehikkoName ?? was?.kehikko?.name ?? '', place.kehikkoId ?? was?.kehikko?.id),
-    sessions: was?.sessions.includes(id) ? was.sessions : [...(was?.sessions ?? []), id],
-    current: id,
-    ...(was?.own ? { own: was.own } : {}),
-  }
 }
 
 /**
@@ -668,10 +612,8 @@ export function disconnect(projectPath: string | null | undefined, id: string, n
   })
 }
 
-/** Whether a person disconnected this conversation and nobody has assigned it since. */
-export function isDetached(places: Places, id: string): boolean {
-  return Boolean(Object.hasOwn(places.sessions, id) && places.sessions[id]!.detached && !places.sessions[id]!.home)
-}
+/** Whether a person disconnected this conversation and nobody has assigned it since (the kit's). */
+export { isDetached }
 
 /**
  * Bring what is known about a recorded session up to date. Does nothing —
@@ -691,6 +633,9 @@ export function note(
   if (label === was.label && lastActive === was.lastActive) return read
   return change(projectPath, (places) => describe(places, id, about))
 }
+
+/** Where a conversation belongs (the kit's `born`, `assign`, `listAt`), over this record's places and `describe`. */
+const kit = belonging<Places>({ placeKey, describe: (places, id, about, now) => describe(places, id, about, now) })
 
 function describe(places: Places, id: string, about: { label?: string; lastActive?: number }, now = Date.now()): void {
   const was = Object.hasOwn(places.sessions, id) ? places.sessions[id] : undefined
