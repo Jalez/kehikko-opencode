@@ -2055,14 +2055,31 @@ describe('the activity list a page passes to the host', () => {
         expect(keptOf(dir)).toBeUndefined()
       })
 
-      test('a run that does not report and is done: its state is what the Inbox shows; with no line at all the person is not told', async () => {
+      test('a run that does not report and is done: its finished line says so (#748); with no line at all the person is not told', async () => {
         const { w, run, row } = await going()
         run.secret = null
         expect(row()).toBeDefined()
-        expect(w.runs.tellFinished(run.token!, 'done', 'checked')!).toContain('not these words')
+        expect(w.runs.tellFinished(run.token!, 'done', 'checked')!).toBe('Noted. The Inbox tells the person the work is finished now.')
         run.state = null
         expect(w.runs.activity().some((one) => one.id === B)).toBe(false)
         expect(w.runs.tellFinished(run.token!, 'done', 'checked')!).toContain(NOT_TOLD)
+      })
+
+      test('a run that does not report, told done: kept, and its finished line says so once it stops working (#748)', async () => {
+        const { w, run } = await going()
+        run.secret = null
+        expect(w.runs.tellFinished(run.token!, 'done', 'checked')!).toBe('Noted. The Inbox tells the person the work is finished now.')
+        run.state = 'finished'
+        expect(w.runs.activity().find((one) => one.id === B)).toMatchObject({ state: 'done', label: 'checked' })
+      })
+
+      test('run elsewhere with a view of it open here, told done: kept, and its finished line says so once it stops working (#748)', async () => {
+        const { dir, w, run } = await going()
+        const token = tokenFor(dir, B, freshToken)!
+        run.token = null
+        expect(w.runs.tellAdopted(token, 'done', 'checked')!).toBe('Noted. The Inbox tells the person the work is finished now.')
+        run.state = 'finished'
+        expect(w.runs.activity().find((one) => one.id === B)).toMatchObject({ state: 'done', label: 'checked' })
       })
 
       test('a conversation run elsewhere, placed: notified now, and answered where it runs', async () => {
@@ -2116,8 +2133,8 @@ describe('the activity list a page passes to the host', () => {
         expect(said).toContain(OUTSIDE)
         expect(said).not.toContain('typed in')
         expect(w.runs.deliverySessions().find((one) => one.key === B)).toMatchObject({ own: false })
-        /* Done: the line it has by its state stands instead. */
-        expect(w.runs.tellAdopted(token, 'done', 'checked')!).toContain('not these words')
+        /* Done: its finished line, once its state stops being work (#748). */
+        expect(w.runs.tellAdopted(token, 'done', 'checked')!).toContain('Noted. The Inbox tells the person the work is finished')
       })
 
       test('run elsewhere, done or research: the Inbox says it now', async () => {
