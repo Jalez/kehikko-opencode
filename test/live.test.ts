@@ -2683,6 +2683,16 @@ describe('a session started here knows its place and its kehikko’s modules, an
     expect(readKeptGuards(join(run.plugin!, 'kehikot', 'guards.json'))?.guards).toEqual([QUEUE_GUARD])
   })
 
+  test('a guard that cannot be decided lets the call run as written and says why in the log, never an error out of the plugin’s door', async () => {
+    const dir = project()
+    const { w, token } = await started(guarded(host([NOTES]), { down: false }), dir)
+    ;(w.runs as unknown as { startedOf: () => never }).startedOf = () => {
+      throw new Error('the record could not be read')
+    }
+    expect(await w.runs.guard(B, token, 'bun test', false)).toBeNull()
+    expect(w.logged.some((line) => line.includes('a guard could not be decided') && line.includes('the record could not be read'))).toBe(true)
+  })
+
   test('a session that outlived a restart is told once, at its next prompt, that its tools may be gone, how to hand work to the work queue the host names and how the person reconnects them', async () => {
     const dir = project()
     const lane: WorkQueue = { name: 'Lane Keeper', run: { test: "'/Users/x/Application Support/lanes/bin/lane' take --kind verify -- {command}" }, tool: 'lane_take', marks: [] }

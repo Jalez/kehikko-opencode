@@ -2483,16 +2483,21 @@ export class Runs {
    * modules placed on its kehikko. Null: run it as written.
    */
   async guard(session: string, token: string | null, call: unknown, direct: boolean): Promise<GuardAnswer | null | 'unknown'> {
-    return guard(
-      { session, token, call, direct },
-      {
-        program: this.program,
-        startedOf: (one) => this.startedOf(one),
-        host: (asked) => (this.options.place ?? hostPlace)(asked),
-        keptGuards: (one) => this.keptGuards(one),
-        keepGuards: (one, guards) => this.keepGuards(one, guards),
-      },
-    )
+    try {
+      return await guard(
+        { session, token, call, direct },
+        {
+          program: this.program,
+          startedOf: (one) => this.startedOf(one),
+          host: (asked) => (this.options.place ?? hostPlace)(asked),
+          keptGuards: (one) => this.keptGuards(one),
+          keepGuards: (one, guards) => this.keepGuards(one, guards),
+        },
+      )
+    } catch (error) {
+      this.log(`opencode: a guard could not be decided, the call runs as written — ${error instanceof Error ? error.message : String(error)}`)
+      return null
+    }
   }
 
   /** Where what the conversation behind a token was last told is kept: beside its kit while it runs. */
