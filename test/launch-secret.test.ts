@@ -5,7 +5,7 @@ import { join } from 'node:path'
 
 import { mintLaunchSecret } from 'kehikot-module-protocol/serve'
 
-import { hostPlace, mcpOf, type SessionDoor } from '../doorConfig.ts'
+import { hostPlace, launchKey, mcpOf, type SessionDoor } from '../doorConfig.ts'
 // @ts-expect-error -- the plugin is plain JavaScript that OpenCode loads; it has no types.
 import { KehikotPlugin } from '../plugin/opencode/kehikot.js'
 
@@ -69,5 +69,24 @@ describe('the plugin’s /kehikot-here', () => {
   test('carries the launch key from the session’s environment, and nothing for a misspelt one', async () => {
     expect((await here({ KEHIKOT_LAUNCH_SECRET: SECRET })).authorization).toBe(`Bearer ${SECRET}`)
     expect((await here({ KEHIKOT_LAUNCH_SECRET: 'not a key' })).authorization).toBeUndefined()
+  })
+})
+
+/* docs/launch-secret.md in the host: before the host requires the key it hands modules none, so the key the
+   sessions carry is read from the host's file (protocol 2.178.0, `launchKeyOf`) — and is in their doors the
+   day the host starts asking. */
+describe('the key before the host asks for it', () => {
+  test('the one this module was started with, else the host’s file for its port, else none', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'opencode-launch-key-'))
+    const launch = join(dir, 'launch')
+    mkdirSync(launch, { mode: 0o700 })
+    const kept = mintLaunchSecret()
+    writeFileSync(join(launch, '4180'), `${kept}\n`, { mode: 0o600 })
+    const env = { KEHIKOT_HOST: 'http://127.0.0.1:4180', KEHIKOT_LAUNCH_DIR: launch }
+    expect(launchKey(env)).toBe(kept)
+    expect(launchKey({ ...env, KEHIKOT_LAUNCH_SECRET: SECRET })).toBe(SECRET)
+    expect(launchKey({ KEHIKOT_HOST: 'http://127.0.0.1:4181', KEHIKOT_LAUNCH_DIR: launch })).toBeNull()
+    expect(mcpOf(DOORS, launchKey(env)).notes).toMatchObject({ headers: { Authorization: 'Bearer {env:KEHIKOT_LAUNCH_SECRET}' } })
+    expect(mcpOf(DOORS, launchKey({ KEHIKOT_HOST: 'http://127.0.0.1:4181', KEHIKOT_LAUNCH_DIR: launch })).notes).not.toHaveProperty('headers')
   })
 })
