@@ -5,15 +5,23 @@ import { KEHIKOT_DIR, kehikotDir, messageChoicesSchema, moduleDir, moduleFile, t
 
 import type { CutOff } from './cutoff.ts'
 import { DEFAULTS, settingsOf, type Settings } from './settings.ts'
+import { refusedFolders } from './folders.ts'
 export type { Settings } from './settings.ts'
 import { ID } from './manifest.ts'
 import type { SpaceStep } from './spaces.ts'
 import { folderOf } from 'kehikot-agent-kit/serve/folder'
 import { foldPlaces, writtenPlaces } from 'kehikot-agent-kit/record/places'
 import { HeldWrites, writeWhenChanged, type TextFiles } from 'kehikot-agent-kit/record/quiet'
-import { restartOf } from 'kehikot-agent-kit/record/restart'
+import { RecordReads, currentAt, listedAt } from 'kehikot-agent-kit/record/reads'
 
-import { isKehikkoKey, placeKey, readPlaceKey, sortedParts, spaceKeyOf, type Place } from './place.ts'
+/* Which places list a conversation, and which last opened it: indexed once per version of the record. */
+export { currentAt, listedAt }
+import { restartOf } from 'kehikot-agent-kit/record/restart'
+import { belonging, beside, isDetached, type BornAbout, type AssignOptions } from 'kehikot-agent-kit/record/belong'
+
+import { isKehikkoKey, placeKey, readPlaceKey, spaceKeyOf, type Place } from './place.ts'
+import type { NamedPlace } from 'kehikot-agent-kit/run/place'
+export type { NamedPlace } from 'kehikot-agent-kit/run/place'
 
 /** A place token's spelling (protocol 2.4.0, `PLACE_TOKEN`). Written out here until the protocol pin moves. */
 export const PLACE_TOKEN = /^[A-Za-z0-9_-]{22,64}$/
@@ -25,7 +33,7 @@ export const PLACE_TOKEN = /^[A-Za-z0-9_-]{22,64}$/
  *     {
  *       "version": 1,
  *       "places": {
- *         "epic=thesis;parts=methods+results;kehikko=key:4072c9e5": {
+ *         "thesis/methods:kehikot.opencode": {
  *           "epic": "thesis",
  *           "parts": ["methods", "results"],
  *           "kehikko": { "key": "4072c9e5", "id": 3, "name": "writing" },
@@ -40,15 +48,13 @@ export const PLACE_TOKEN = /^[A-Za-z0-9_-]{22,64}$/
  *
  * ## What is in it, and why each thing
  *
- * - **The key** is `placeKey`: ids only, parts sorted, the kehikko by its
- *   stable `key`. It is what is looked up.
- * - **The names beside it** (`epic`, `parts`, the kehikko's `name`) are for a
- *   person reading the file and for the list an agent is given. Never compared
- *   — with the one exception of `rekey` below, which reads a kehikko's name
- *   once, to bring an older file across.
- * - **The kehikko's `id`** beside a `key` is the row number the host last
- *   called it by: a note for a person lining this file up with a host's
- *   database, nothing more. It is never compared and never looked up.
+ * - **The key** is `placeKey`: the space's instance key (protocol 2.133.0,
+ *   `billing/sign-in:kehikot.opencode`, `:kehikot.opencode` for the root), at any
+ *   depth, never the kehikko. It is what is looked up.
+ * - **The names beside it** (`epic`, `parts`, the kehikko it was last on, by
+ *   key or row number, and its `name`) are for a person reading the file, for
+ *   the list an agent is given and for what a conversation is told of its
+ *   place. Never compared.
  * - **A session's `label` and `lastActive`** are what OpenCode's own record
  *   said the last time this module looked, so the list can be drawn from this
  *   file alone — for a session whose transcript has since been cleaned away,
@@ -74,22 +80,18 @@ export const PLACE_TOKEN = /^[A-Za-z0-9_-]{22,64}$/
  * for every other place in the project. A rename changes nothing at all, since
  * a rename does not change a key.
  *
- * ## The kehikko by its key, and files written before there was one
+ * ## A place is its space's, and files written before
  *
- * A host renumbers a kehikko whenever its project is removed and added again,
- * and numbers it afresh on another machine: the `id` in `context.kehikko` is
- * a row in that host's database. Protocol 1.1.0 carries the kehikko's `key`
- * beside it — the one the host keeps in the project's own
- * `.kehikot/host/kehikot.json` (`.kehikot/kehikko/` before protocol 2.2.0) — and that is what a place is filed under
- * (`kehikko=key:4072c9e5`). A host that sends no key leaves the id, and a
- * place filed under it (`kehikko=3`) is as fragile as it always was.
- *
- * Entries written under an id are brought across by `rekey`, once, the first
- * time a host names a kehikko by key: see there for the rule, which matches
- * by the kehikko's NAME because that is the only thing in an old entry that
- * still means what it meant. Reading never does this. `readPlaces` returns
- * what the file says; only `rekey` moves an entry, and it is a write like any
- * other.
+ * A conversation is the space's, not the kehikko's (protocol 2.133.0): a space
+ * that swaps its kehikko finds the same conversations, its own and the one last
+ * open, at every depth of the space tree. Older releases filed a place under its
+ * epic, its parts and its kehikko (`epic=a;parts=b;kehikko=3`, `…;kehikko=key:4072c9e5`,
+ * `…;kehikko=-`). Those entries are found lazily (`foldPlaces`, the agent kit's): read, every
+ * older entry of a space with no entry of its own makes one — the sessions of
+ * all of them, the most recently active entry's first, its current and own
+ * conversation kept. The older entries stay in the file untouched (`filed`),
+ * written back beside the space's, so nothing is lost and an older release
+ * still reads them. Once the space has its own entry they are not folded again.
  *
  * ## What travels with the project, and what does not
  *
@@ -243,6 +245,17 @@ export interface SessionEntry {
   /** It only reads (`agent.tasks`' `start { prepare: true }`, protocol 2.126.0): every start and resume of it is held to reading. Never taken away. */
   prepare?: true
   /**
+   * Kehikot started it for a space (`agent.tasks`'s `start`): every start and resume of it is run with the permissions
+   * the person chose for those ("Permission mode for runs that spaces start", `spaceRunPermission` in settings.ts),
+   * unless it only reads. Written once, when the task starts; a conversation the person opened never has it.
+   */
+  task?: true
+  /**
+   * The title the host started it with (`agent.tasks`'s `start { title }`): its label while its program
+   * calls it by its first prompt, the brief, after a restart too (`titled` in live.ts). Written once, when it is born.
+   */
+  title?: string
+  /**
    * The folder it was started in (protocol 2.117.0, `agent.tasks`'s `start { folder }`): the space's worktree, by its
    * real path. Every lookup and every resume of it is in this folder (the kit's `serve/folder`); absent, the project's.
    * Written once, when it is born.
@@ -269,22 +282,6 @@ export interface Places {
   filed?: Record<string, PlaceEntry>
 }
 
-/** A place with the names a person knows it by. */
-export interface NamedPlace extends Place {
-  /** What the kehikko is called now. Stored for reading, never compared. */
-  kehikkoName?: string
-  /** The host's row number for it today. Stored beside a key as a note, never compared. */
-  kehikkoId?: number
-  /**
-   * What a person calls each of `parts`, in the same order. Never stored and
-   * never compared: it is carried so that a notice can name the place in
-   * words (see `Notice` in live.ts).
-   */
-  partNames?: string[]
-  /** The space the host said the place is (`context.space`, root first). Never stored, never compared: carried to name the place as a space. */
-  space?: SpaceStep[]
-}
-
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string }
 
 const NO_PROJECT =
@@ -293,11 +290,19 @@ const NO_PROJECT =
 
 const empty = (): Places => ({ version: 1, places: {}, sessions: {} })
 
-/** Everything recorded for one project. Empty when nothing has been yet. */
+/**
+ * Everything recorded for one project. Empty when nothing has been yet.
+ *
+ * Read once per event and parsed once per version of the file (`reads`, the agent kit's `record/reads`): a listing
+ * asks it for every conversation the project has, and in a project with hundreds of spaces reading the whole file
+ * each time held this process's one thread for most of a second. What is answered is shared and frozen: nothing may
+ * change it (`change` edits a copy of its own).
+ */
 export function readPlaces(projectPath: string | null | undefined): Result<Places> {
-  const file = fileFor(projectPath, false)
-  if (!file.ok) return file
-  return load(file.value)
+  return reads.event(typeof projectPath === 'string' ? projectPath : '', () => {
+    const file = fileFor(projectPath, false)
+    return file.ok ? load(file.value) : file
+  })
 }
 
 /** The sessions recorded for one place, in the order they were added. */
@@ -326,27 +331,11 @@ export function attach(
   now = Date.now(),
 ): Result<Places> {
   return change(projectPath, (places) => {
-    const key = placeKey(place)
-    const was = Object.hasOwn(places.places, key) ? places.places[key] : undefined
-    places.places[key] = {
-      epic: place.epic,
-      parts: sortedParts(place.parts),
-      kehikko: beside(place.kehikko, place.kehikkoName ?? was?.kehikko?.name ?? '', place.kehikkoId ?? was?.kehikko?.id),
-      sessions: was?.sessions.includes(id) ? was.sessions : [...(was?.sessions ?? []), id],
-      /* What was opened here last is what opens here next. */
-      current: id,
-      /* Viewing a conversation here does not make it the place's own: that is a person's say (`assign`). */
-      ...(was?.own ? { own: was.own } : {}),
-    }
+    /* What was opened here last is what opens here next. Viewing a conversation here does not make it the
+       place's own: that is a person's say (`assign`). */
+    kit.listAt(places, place, id)
     describe(places, id, about, now)
   })
-}
-
-/** The kehikko as it is written beside a key: tagged the way the place is, with the id as a note when keyed. */
-function beside(kehikko: Place['kehikko'], name: string, seen?: number): PlaceEntry['kehikko'] {
-  if (kehikko === null) return null
-  if ('id' in kehikko) return { id: kehikko.id, name }
-  return typeof seen === 'number' && Number.isSafeInteger(seen) ? { key: kehikko.key, id: seen, name } : { key: kehikko.key, name }
 }
 
 /**
@@ -401,6 +390,9 @@ export function follow(projectPath: string | null | undefined, from: string, to:
     if (was?.step && !now.step) now.step = was.step
     /* A copy of a conversation that only read still only reads (protocol 2.126.0). */
     if (was?.prepare) now.prepare = true
+    /* And one started for a space is still that space's run. */
+    if (was?.task) now.task = true
+    if (was?.title && !now.title) now.title = was.title
     /* It goes on in the folder it ran in. */
     if (was?.folder && !now.folder) now.folder = was.folder
     /* Its question too: asked by the conversation, not by the step behind it. */
@@ -473,10 +465,13 @@ export function homeOf(places: Places, id: string): string | null {
   if (said && Object.hasOwn(places.places, said)) return said
   /* A person took it off its place: it belongs nowhere, whatever an older listing still says. */
   if (entry?.detached) return null
-  const listing = Object.entries(places.places).filter(([, entry]) => entry.sessions.includes(id))
-  if (listing.length === 1) return listing[0]![0]
-  const current = listing.filter(([, entry]) => entry.current === id)
-  return current.length === 1 ? current[0]![0] : null
+  /* A task started with no place is listed, never filed: its listing is not read as its home (Jalez/kehikko#827). */
+  if (isPlaceless(places, id)) return null
+  /* The places that list it, from the record's index (`listedAt`): never a scan of every place for every conversation. */
+  const listing = listedAt(places, id)
+  if (listing.length === 1) return listing[0]!
+  const current = listing.filter((key) => places.places[key]!.current === id)
+  return current.length === 1 ? current[0]! : null
 }
 
 /**
@@ -492,10 +487,24 @@ export function placeAt(places: Places | null | undefined, key: string): (Omit<P
   return { ...place, kehikko: besideOf(entry?.kehikko) }
 }
 
-/** A place's own conversation: the one it says, or — in a file from before `own` — its last open. */
+/**
+ * A place's own conversation: the one it says, or — in a file from before `own` — its last open. Never a task that
+ * was started with no place and is only listed here (no `home` written, Jalez/kehikko#827).
+ */
 export function ownOf(places: Places, key: string): string | null {
   const entry = Object.hasOwn(places.places, key) ? places.places[key] : undefined
-  return entry?.own ?? entry?.current ?? null
+  if (entry?.own) return entry.own
+  return entry?.current && !isPlaceless(places, entry.current) ? entry.current : null
+}
+
+/**
+ * A task Kehikot started with no place (Jalez/kehikko#827): recorded as a task, with no home and not disconnected.
+ * It is listed where it was opened and belongs nowhere until a person says (`assign`). A task started at a place
+ * is born with its home, so only one started with none reads so.
+ */
+export function isPlaceless(places: Places, id: string): boolean {
+  const entry = Object.hasOwn(places.sessions, id) ? places.sessions[id] : undefined
+  return Boolean(entry?.task && !entry.home && !entry.detached)
 }
 
 /** The conversation a token was given to, and where it belongs. Null for a token the record does not hold. */
@@ -543,24 +552,10 @@ export function born(
   place: NamedPlace,
   id: string,
   token: string | null,
-  about: { label?: string; lastActive?: number; step?: { module: string; epic: string; id: string }; prepare?: boolean; folder?: string | null } = {},
+  about: BornAbout = {},
   now = Date.now(),
 ): Result<Places> {
-  return change(projectPath, (places) => {
-    describe(places, id, about, now)
-    const entry = places.sessions[id]!
-    if (token && PLACE_TOKEN.test(token)) entry.token = token
-    if (about.step) entry.step = { module: about.step.module, epic: about.step.epic, id: about.step.id }
-    if (about.prepare) entry.prepare = true
-    const folder = folderOf({ folder: about.folder }).folder
-    if (folder) entry.folder = folder
-    /* A disconnected one opened again at a place is not started there: it stays disconnected. */
-    if (isDetached(places, id)) return
-    listAt(places, place, id)
-    const key = placeKey(place)
-    if (!entry.home) entry.home = key
-    if (!places.places[key]!.own) places.places[key]!.own = id
-  })
+  return change(projectPath, (places) => kit.born(places, place, id, token, about, now))
 }
 
 /**
@@ -573,19 +568,10 @@ export function assign(
   projectPath: string | null | undefined,
   place: NamedPlace,
   id: string,
-  options: { own?: boolean; label?: string; lastActive?: number } = {},
+  options: AssignOptions = {},
   now = Date.now(),
 ): Result<Places> {
-  return change(projectPath, (places) => {
-    listAt(places, place, id)
-    const key = placeKey(place)
-    describe(places, id, { label: options.label, lastActive: options.lastActive }, now)
-    places.sessions[id]!.home = key
-    /* Assigning one that was said to be no Kehikot conversation is the person changing their mind. */
-    delete places.sessions[id]!.ignored
-    delete places.sessions[id]!.detached
-    if (options.own || !places.places[key]!.own) places.places[key]!.own = id
-  })
+  return change(projectPath, (places) => kit.assign(places, place, id, options, now))
 }
 
 /** A conversation this module did not start, reported by OpenCode: listed as not yet assigned until somebody says. */
@@ -612,20 +598,6 @@ export function tokenFor(projectPath: string | null | undefined, id: string, fre
     places.sessions[id]!.token = token
   })
   return written.ok ? token : null
-}
-
-/** The place's entry with `id` in its list, made when there is none: what `attach` does, without the `current`. */
-function listAt(places: Places, place: NamedPlace, id: string): void {
-  const key = placeKey(place)
-  const was = Object.hasOwn(places.places, key) ? places.places[key] : undefined
-  places.places[key] = {
-    epic: place.epic,
-    parts: sortedParts(place.parts),
-    kehikko: beside(place.kehikko, place.kehikkoName ?? was?.kehikko?.name ?? '', place.kehikkoId ?? was?.kehikko?.id),
-    sessions: was?.sessions.includes(id) ? was.sessions : [...(was?.sessions ?? []), id],
-    current: id,
-    ...(was?.own ? { own: was.own } : {}),
-  }
 }
 
 /**
@@ -656,10 +628,8 @@ export function disconnect(projectPath: string | null | undefined, id: string, n
   })
 }
 
-/** Whether a person disconnected this conversation and nobody has assigned it since. */
-export function isDetached(places: Places, id: string): boolean {
-  return Boolean(Object.hasOwn(places.sessions, id) && places.sessions[id]!.detached && !places.sessions[id]!.home)
-}
+/** Whether a person disconnected this conversation and nobody has assigned it since (the kit's). */
+export { isDetached }
 
 /**
  * Bring what is known about a recorded session up to date. Does nothing —
@@ -680,6 +650,9 @@ export function note(
   return change(projectPath, (places) => describe(places, id, about))
 }
 
+/** Where a conversation belongs (the kit's `born`, `assign`, `listAt`), over this record's places and `describe`. */
+const kit = belonging<Places>({ placeKey, describe: (places, id, about, now) => describe(places, id, about, now) })
+
 function describe(places: Places, id: string, about: { label?: string; lastActive?: number }, now = Date.now()): void {
   const was = Object.hasOwn(places.sessions, id) ? places.sessions[id] : undefined
   places.sessions[id] = {
@@ -694,14 +667,16 @@ function describe(places: Places, id: string, about: { label?: string; lastActiv
     ...(was?.background ? { background: was.background } : {}),
     ...(was?.working ? { working: was.working } : {}),
     ...(was?.looked ? { looked: was.looked } : {}),
+    ...restartOf(was),
     ...(was?.stated ? { stated: was.stated } : {}),
     ...(was?.resumed ? { resumed: was.resumed } : {}),
     ...(was?.cutOff ? { cutOff: was.cutOff } : {}),
     ...(was?.decision ? { decision: was.decision } : {}),
     ...(was?.step ? { step: was.step } : {}),
     ...(was?.prepare ? { prepare: true as const } : {}),
+    ...(was?.task ? { task: true as const } : {}),
+    ...(was?.title ? { title: was.title } : {}),
     ...(was?.folder ? { folder: was.folder } : {}),
-    ...restartOf(was),
   }
 }
 
@@ -748,22 +723,37 @@ const FILES: TextFiles = {
 /** A project's settings for this module, the defaults where the file says nothing (`settingsOf`). */
 export function readSettings(projectPath: string | null | undefined): Settings {
   const file = fileFor(projectPath, false, SETTINGS)
-  if (!file.ok || !existsSync(file.value)) return { ...DEFAULTS }
+  if (!file.ok || !existsSync(file.value)) return { ...DEFAULTS, folders: [] }
   try {
     return settingsOf(JSON.parse(readFileSync(file.value, 'utf8')))
   } catch {
-    return { ...DEFAULTS }
+    return { ...DEFAULTS, folders: [] }
   }
 }
 
-/** Write a project's settings, whole. A person's press — in the page, or the host's Settings with its pass — is the only caller. */
-export function writeSettings(projectPath: string | null | undefined, settings: Settings): Result<Settings> {
+/** Why each folder on the project's list that is refused is refused (folders.ts): what a session started now is told it was not given. */
+export function readRefusedFolders(projectPath: string | null | undefined): string[] {
+  const file = fileFor(projectPath, false, SETTINGS)
+  if (!file.ok || !existsSync(file.value)) return []
+  try {
+    const said = JSON.parse(readFileSync(file.value, 'utf8')) as { folders?: unknown } | null
+    return refusedFolders(said?.folders)
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Write a project's settings, whole: a key not given is kept as the file says it. A person's press — in the page, or
+ * the host's Settings with its pass — is the only caller.
+ */
+export function writeSettings(projectPath: string | null | undefined, settings: Partial<Settings>): Result<Settings> {
   const file = fileFor(projectPath, true, SETTINGS)
   if (!file.ok) return file
-  const value = settingsOf(settings)
+  const whole = settingsOf({ ...readSettings(projectPath), ...settings })
   /* A press that changes nothing writes nothing. */
-  writeWhenChanged(FILES, file.value, `${JSON.stringify(value, null, 2)}\n`)
-  return { ok: true, value }
+  writeWhenChanged(FILES, file.value, `${JSON.stringify(whole, null, 2)}\n`)
+  return { ok: true, value: whole }
 }
 
 /** How the record is read and written: as every file here (`FILES`), with the `.gitignore` put beside it first. */
@@ -790,6 +780,16 @@ export function flushRecord(): void {
   held.flush()
 }
 
+/** The record read once per event and parsed once per version, shared frozen (the agent kit's `record/reads`). */
+const reads = new RecordReads<Places>((text) => tidy(JSON.parse(text)))
+
+/** How many times a record's text has been parsed in this process: what a test holds to the number of versions read. */
+export const recordParses = {
+  get count(): number {
+    return reads.parses
+  },
+}
+
 /**
  * Read, change, write — with no `await` anywhere between, on purpose (see the
  * essay above). What is written is held until the event is over (`held`).
@@ -797,11 +797,13 @@ export function flushRecord(): void {
 function change(projectPath: string | null | undefined, edit: (places: Places) => void | boolean): Result<Places> {
   const file = fileFor(projectPath, true)
   if (!file.ok) return file
-  const read = load(file.value)
+  const read = load(file.value, true)
   if (!read.ok) return read
   /* An edit that answers false found nothing to do, and nothing is written. */
   if (edit(read.value) === false) return read
   held.write(file.value, `${JSON.stringify(writtenPlaces(read.value), null, 2)}\n`)
+  /* What this event read before the change is not what the record holds now. */
+  reads.changed()
   return read
 }
 
@@ -832,16 +834,15 @@ function unshared(file: string): void {
   }
 }
 
-function load(file: string): Result<Places> {
-  let parsed: unknown
+/** The record in `file`: shared and frozen, parsed once per version of its text (`reads`); `mine`, a copy of the caller's own to change (`change`). */
+function load(file: string, mine = false): Result<Places> {
   try {
     const text = held.read(file)
     if (text === null) return { ok: true, value: empty() }
-    parsed = JSON.parse(text)
+    return { ok: true, value: reads.parsed(file, text, mine) }
   } catch {
     return { ok: false, error: `${file} is not readable JSON. Nothing was changed; fix or remove the file.` }
   }
-  return { ok: true, value: tidy(parsed) }
 }
 
 /**
@@ -887,15 +888,17 @@ function tidy(raw: unknown): Places {
         background?: unknown
         working?: unknown
         looked?: unknown
+        turned?: unknown
+        resumeLine?: unknown
         stated?: { state?: unknown; since?: unknown }
         resumed?: { at?: unknown; told?: unknown }
         cutOff?: { through?: unknown; open?: unknown }
         decision?: { at?: unknown; text?: unknown; choices?: unknown }
         step?: unknown
         prepare?: unknown
+        task?: unknown
+        title?: unknown
         folder?: unknown
-        turned?: unknown
-        resumeLine?: unknown
       }
       const via = entry.seen?.via
       const cut = cutOffOf(entry.cutOff)
@@ -912,6 +915,7 @@ function tidy(raw: unknown): Places {
         ...(entry.background === true ? { background: true as const } : {}),
         ...(typeof entry.working === 'string' ? { working: entry.working } : {}),
         ...(typeof entry.looked === 'string' ? { looked: entry.looked } : {}),
+        ...restartOf(entry),
         ...((entry.stated?.state === 'working' || entry.stated?.state === 'needs-you' || entry.stated?.state === 'finished') &&
         typeof entry.stated.since === 'number' && Number.isSafeInteger(entry.stated.since) && entry.stated.since >= 0
           ? { stated: { state: entry.stated.state, since: entry.stated.since } }
@@ -921,8 +925,9 @@ function tidy(raw: unknown): Places {
         ...(decision ? { decision } : {}),
         ...(stepOf(entry.step) ? { step: stepOf(entry.step)! } : {}),
         ...(entry.prepare === true ? { prepare: true as const } : {}),
+        ...(entry.task === true ? { task: true as const } : {}),
+        ...(typeof entry.title === 'string' && entry.title ? { title: entry.title.slice(0, 200) } : {}),
         ...folderOf(entry),
-        ...restartOf(entry),
       }
     }
   }
@@ -1025,6 +1030,13 @@ export function readsOnly(projectPath: string, id: string | null | undefined): b
   if (!id) return false
   const read = readPlaces(projectPath)
   return read.ok && Object.hasOwn(read.value.sessions, id) && read.value.sessions[id]!.prepare === true
+}
+
+/** Whether the record says Kehikot started this conversation for a space (`task`). False for one it does not hold, or cannot read. */
+export function startedForSpace(projectPath: string, id: string | null | undefined): boolean {
+  if (!id) return false
+  const read = readPlaces(projectPath)
+  return read.ok && Object.hasOwn(read.value.sessions, id) && read.value.sessions[id]!.task === true
 }
 
 /**

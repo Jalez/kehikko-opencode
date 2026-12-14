@@ -1,5 +1,6 @@
 import type { HeaderItemInput } from 'kehikot-module-protocol'
 import type { Landed } from 'kehikot-agent-kit/page/land-on'
+import { LAND_WITHIN_MS, NOT_OPENED } from 'kehikot-agent-kit/page/session-view'
 
 import type { Listing, Row } from '../../doors.ts'
 import { MARKS, ago } from './places.ts'
@@ -246,11 +247,8 @@ export function itemSession(item: string): string | null {
  */
 export const asksLive = (item: string): boolean => itemSession(item) === item
 
-/** How long Go to it waits for its conversation to be on screen before it says it could not open it, in ms. */
-export const LAND_WITHIN_MS = 4000
-
-/** What Go to it says when the conversation did not come on screen in time. */
-export const NOT_OPENED = 'The conversation could not be opened here: it may be another place’s, or no longer this module’s.'
+/** How long Go to it waits for its conversation to be on screen, in ms, and what it says when it did not come: the agent kit's (`page/session-view`). */
+export { LAND_WITHIN_MS, NOT_OPENED }
 
 /** What Go to it says back to the host (`land` of `kehikot.opened`, protocol 2.120.0). */
 export type Landing = { landed: 'question' } | { landed: 'conversation' | 'none'; why: string }

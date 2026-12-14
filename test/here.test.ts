@@ -48,6 +48,8 @@ const read = (project: string) => {
 function machine(options: { lists?: boolean } = {}) {
   const running: Active[] = []
   const held = new Set<string>()
+  /** The host is not answering (stalled, restarting): `hostHas` says `null`. */
+  const host = { down: false }
   const known: string[] = []
   const program: Program = {
     ...PROGRAM,
@@ -62,7 +64,7 @@ function machine(options: { lists?: boolean } = {}) {
     program,
     showingIn: (project) => runs.showingIn(project),
     knownProjects: () => known,
-    hostHas: async (folder) => held.has(folder),
+    hostHas: async (folder) => (host.down ? null : held.has(folder)),
     told: (project, assigned) => {
       told.push(project)
       where.push(assigned)
@@ -74,6 +76,7 @@ function machine(options: { lists?: boolean } = {}) {
     needs,
     told,
     where,
+    host,
     /** OpenCode runs conversation `id` in `cwd`, in a terminal of its own. */
     runsIn: (id: string, cwd: string) => running.push({ session: id, kind: 'interactive', called: 'interactive', handle: null, pid: 4242, cwd, startedAt: 1, name: '' }),
     hold: (project: string) => {
@@ -142,6 +145,26 @@ describe('which conversation the door believes', () => {
     expect(await here(A, '', m.needs)).toBe(
       `${SAID} This conversation runs in ${elsewhere}, which is not a project in Kehikot, so nothing was assigned. Open that folder as a project, or type /kehikot-here in a conversation started in one. To message a project from here, use the kehikko door: set_my_place with project and a space, then send_message.`,
     )
+  })
+
+  /*
+   * Jalez/kehikko#629: the same folder was "not a project in Kehikot", then a moment later "already assigned". The
+   * host was stalled past the time a module gives it, and no answer was said as "not a project".
+   */
+  test('a host that does not answer is said as that, never as “not a project”; asked again, the same folder is assigned', async () => {
+    const m = machine()
+    const p = dir()
+    m.hold(p)
+    m.runsIn(A, join(p))
+    m.page('page-eeeeeeee', p, WRITING)
+    m.host.down = true
+    const said = await here(A, '', m.needs)
+    expect(said).toBe(`${SAID} Kehikot did not answer in time (it may be busy or restarting), so it could not say whether ${p} is a project, and nothing was assigned. Type /kehikot-here again in a moment.`)
+    expect(said).not.toContain('not a project in Kehikot')
+    expect(m.told).toEqual([])
+    expect(await here(A, 'off', m.needs)).toEndWith('and nothing was disconnected. Type /kehikot-here again in a moment.')
+    m.host.down = false
+    expect(await here(A, '', m.needs)).toStartWith(`${SAID} Assigned to writing · space thesis`)
   })
 
   test('a conversation in one project is not assigned to a kehikko on screen in another', async () => {

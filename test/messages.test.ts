@@ -64,7 +64,7 @@ describe('messages between agent sessions', () => {
     for (const name of MESSAGE_TOOL_NAMES) expect(names).toContain(name)
     const sent = await rpc('tools/call', { name: 'send_message', arguments: { body: 'hello', to: { project: true } } }, withToken)
     expect(sent.result?.content?.[0]?.text).toBe('Sent (message #3).')
-    expect(asked.at(-1)).toEqual({ method: 'messages.send', params: { token: TOKEN, body: 'hello', to: { project: true } } })
+    expect(asked.at(-1)).toEqual({ method: 'messages.send', params: { token: TOKEN, body: 'hello', to: { project: true }, key: expect.stringMatching(/^[A-Za-z0-9_-]{22}$/) } })
     const read = await rpc('tools/call', { name: 'read_messages', arguments: { unread: true } }, withToken)
     expect(read.result?.content?.[0]?.text).toContain('No messages.')
   })

@@ -4,12 +4,13 @@ import { mkdtempSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { BRING_PATH, FIND_PATH, START_PATH, STOP_PATH, bring, find, hostDoor, mentionIn, type AdoptNeeds } from '../adopt.ts'
+import { BRING_PATH, FIND_PATH, START_PATH, STOP_PATH, bring, find, hostDoor, mentionIn, start, type AdoptNeeds } from '../adopt.ts'
+import { listing, type Listing } from '../doors.ts'
 import { MANIFEST } from '../manifest.ts'
-import { Runs, headless, type Pty } from '../live.ts'
-import { placeKey } from '../place.ts'
+import { Runs, headless, type Pty, type Viewer } from '../live.ts'
+import { placeKey, spaceOf } from '../place.ts'
 import { PROGRAM, readPs, type Program, type Recorded } from '../program.ts'
-import { assign, ignore, readPlaces, sighted, type NamedPlace } from '../record.ts'
+import { assign, homeOf, ignore, ownOf, readPlaces, sighted, type NamedPlace } from '../record.ts'
 
 /**
  * Adopting an item with the OpenCode conversation that worked on it (protocol 2.88.0, adopt.ts),
@@ -114,7 +115,7 @@ describe('bring: a compare-and-set of one conversation’s place', () => {
     const dir = project()
     const { given, told } = needs([rec(A, 'x', 1)])
     const said = conversationsBringResult.parse(await bring({ project: dir, session: A, to: THERE, from: null }, given))
-    expect(said).toEqual({ outcome: 'brought', place: THERE, resumed: false, why: '' })
+    expect(said).toEqual({ outcome: 'brought', place: { ...THERE, space: ['thesis', 'methods'] }, resumed: false, why: '' })
     const read = readPlaces(dir)
     expect(read.ok && read.value.sessions[A]?.home).toBe(placeKey(named(THERE)))
     /* Its token, as `/kehikot-here` gives one. */
@@ -129,6 +130,18 @@ describe('bring: a compare-and-set of one conversation’s place', () => {
     const { given } = needs([rec(A, 'x', 1)])
     expect(await bring({ project: dir, session: A, to: THERE, from: null }, given)).toMatchObject({ outcome: 'elsewhere', place: ELSE })
     expect(JSON.stringify(readPlaces(dir))).toBe(before)
+  })
+
+  test('re-filed from one place to another, the old place lets it go (#817)', async () => {
+    const dir = project()
+    assign(dir, named(ELSE), A)
+    const { given } = needs([rec(A, 'x', 1)])
+    expect(await bring({ project: dir, session: A, to: THERE, from: ELSE }, given)).toMatchObject({ outcome: 'brought' })
+    const read = readPlaces(dir)
+    if (!read.ok) throw new Error(read.error)
+    expect(read.value.places[placeKey(named(ELSE))]?.sessions).toEqual([])
+    expect(read.value.places[placeKey(named(ELSE))]?.own).toBeUndefined()
+    expect(read.value.sessions[A]?.home).toBe(placeKey(named(THERE)))
   })
 
   test('a move made while OpenCode is asked is not overwritten', async () => {
@@ -155,7 +168,31 @@ describe('bring: a compare-and-set of one conversation’s place', () => {
     const dir = project()
     const { given, rehomed } = needs([rec(A, 'x', 1)], { held: [A] })
     expect(await bring({ project: dir, session: A, to: THERE, from: null }, given)).toMatchObject({ outcome: 'brought', resumed: true })
-    expect(rehomed).toEqual([{ session: A, place: named(THERE) }])
+    expect(rehomed).toEqual([{ session: A, place: { ...named(THERE), space: [{ id: 'thesis' }, { id: 'methods' }] } }])
+  })
+
+  test('the whole space path, the same at every depth: Root, depth 1 and depth 4 are brought, found and taken back there', async () => {
+    const depths = [
+      { epic: null, parts: [], kehikko: KEY },
+      { epic: 'thesis', parts: [], kehikko: KEY, space: ['thesis'] },
+      { epic: 'thesis', parts: ['methods'], kehikko: KEY, space: ['thesis', 'methods', 'errors', 'retries'] },
+    ]
+    for (const place of depths) {
+      const space = place.space ?? []
+      const dir = project()
+      const { given, rehomed } = needs([rec(A, 'review !4721', 1, { folder: dir })], { held: [A] })
+      /* Brought there: filed under that space's own key, never its depth-2 ancestor's, and said back as that place. */
+      expect(conversationsBringResult.parse(await bring({ project: dir, session: A, to: place, from: null }, given))).toEqual({ outcome: 'brought', place, resumed: true, why: '' })
+      const read = readPlaces(dir)
+      expect(read.ok && read.value.sessions[A]?.home).toBe(placeKey({ epic: place.epic, parts: place.parts, space }))
+      expect(rehomed.map((one) => one.place && spaceOf(one.place))).toEqual([space])
+      /* Found there. */
+      const found = await find({ project: dir, refs: ['!4721'] }, given)
+      expect(found.map((one) => one.place)).toEqual([place])
+      expect(conversationsFindResult.safeParse({ conversations: found }).success).toBe(true)
+      /* Taken back from there, by the same place: the compare-and-set matches at every depth. */
+      expect(await bring({ project: dir, session: A, to: null, from: place }, given)).toMatchObject({ outcome: 'brought', place: null })
+    }
   })
 
   test('the handle `start` answered stands for the conversation it started', async () => {
@@ -227,7 +264,7 @@ describe('the door: only Kehikot’s own server', () => {
     expect(accepted).toMatchObject({ outcome: 'started', why: '', pending: true })
     expect(PROGRAM.isId(accepted.session!) || /^[0-9a-f-]{36}$/.test(accepted.session!)).toBe(true)
     while (!started.length) await new Promise((done) => setTimeout(done, 5))
-    expect(started).toEqual([{ projectPath: dir, place: named(THERE), brief: 'Adopt !7', title: 'Adopt' }])
+    expect(started).toEqual([{ projectPath: dir, place: { ...named(THERE), space: [{ id: 'thesis' }, { id: 'methods' }] }, brief: 'Adopt !7', title: 'Adopt' }])
   })
 
   test('other paths are not this door’s, and a GET is refused', async () => {
@@ -286,7 +323,7 @@ describe('start: a new conversation fed the brief, the way a place starts one', 
       ptys.push(pty)
       return pty
     } })
-    return { runs, ptys, names: (dir: string) => held.set(dir, [{ id: C, label: 'Adopt !7 and carry on', firstPrompt: 'Adopt !7 and carry on', lastActive: 5 }]) }
+    return { runs, ptys, program, names: (dir: string) => held.set(dir, [{ id: C, label: 'Adopt !7 and carry on', firstPrompt: 'Adopt !7 and carry on', lastActive: 5 }]) }
   }
 
   test('OpenCode is started with the brief as its first prompt, last; the id it names is answered, and the conversation is filed under the place', async () => {
@@ -313,6 +350,23 @@ describe('start: a new conversation fed the brief, the way a place starts one', 
     expect(w.runs.taskView(C)).toMatchObject({ projectPath: dir, place: { epic: 'thesis', parts: ['methods'] } })
   })
 
+  test('a task’s title is still its label in the list after the module restarts, over the brief OpenCode calls it by', async () => {
+    const dir = project()
+    const w = world()
+    const started = w.runs.startTask(dir, named(THERE), 'Adopt !7 and carry on', 'Fix the list')
+    while (!w.ptys[0]) await new Promise((done) => setTimeout(done, 5))
+    w.names(dir)
+    expect(await started).toEqual({ ok: true, session: C })
+    await w.runs.settle(w.runs.find(C)!)
+    w.runs.endAll()
+    /* A restart: a fresh `Runs` over the same project record; OpenCode still calls it by its first prompt. */
+    const again = world()
+    again.names(dir)
+    const said = (await listing(dir, placeKey(named(THERE)), again.runs, again.program)) as Listing
+    expect(said.ok).toBe(true)
+    expect(said.sessions.find((one) => one.id === C)?.label).toBe('Fix the list')
+  })
+
   test('at project level (place null) it is filed under the project, no epic', async () => {
     const dir = project()
     const w = world()
@@ -322,6 +376,81 @@ describe('start: a new conversation fed the brief, the way a place starts one', 
     expect(await started).toEqual({ ok: true, session: C })
     const read = readPlaces(dir)
     expect(read.ok && read.value.sessions[C]?.home).toBe(':kehikot.opencode')
+  })
+
+  /* Jalez/kehikko#827: a task the host starts with NO place is listed at the root, and is never the root's own nor its home. */
+  const ROOT: NamedPlace = { epic: null, parts: [], kehikko: null }
+  const ROOT_KEY = placeKey(ROOT)
+  const viewer: Viewer = { output() {}, say() {}, close() {} }
+  /** The host's `start` with no place, through the door's own wiring (doors.ts `HOST_DOOR`): every argument passed on. */
+  async function placelessTask(dir: string, w: ReturnType<typeof world>) {
+    const taskNeeds: AdoptNeeds = {
+      program: w.program,
+      holds: (session) => w.runs.find(session) !== null,
+      sessionOf: (asked) => w.runs.sessionOf(asked),
+      rehome: () => false,
+      told: () => {},
+      start: (projectPath, place, brief, title, id, step, prepare, folder, placeless) => w.runs.startTask(projectPath, place, brief, title, id, step, prepare, folder, placeless),
+      stop: (session) => w.runs.stopTask(session),
+      report: { env: { KEHIKOT_HOST: 'http://127.0.0.1:9' }, log: () => {} },
+    }
+    expect(await start({ project: dir, brief: 'Look into the list', place: null, title: 'Look' }, taskNeeds)).toMatchObject({ outcome: 'started' })
+    while (!w.ptys[0]) await new Promise((done) => setTimeout(done, 5))
+    w.names(dir)
+    while (!w.runs.find(C)) await new Promise((done) => setTimeout(done, 5))
+    await w.runs.settle(w.runs.find(C)!)
+  }
+  const recorded = (dir: string) => {
+    const read = readPlaces(dir)
+    if (!read.ok) throw new Error(read.error)
+    return read.value
+  }
+
+  test('a task started with no place is listed at the root, with no home, and opening it there does not make it the root’s own', async () => {
+    const dir = project()
+    const w = world()
+    expect(Object.hasOwn(recorded(dir).places, ROOT_KEY)).toBe(false)
+    await placelessTask(dir, w)
+    let places = recorded(dir)
+    expect(places.places[ROOT_KEY]?.sessions).toContain(C)
+    expect(places.places[ROOT_KEY]?.own).toBeUndefined()
+    expect(ownOf(places, ROOT_KEY)).toBeNull()
+    expect(places.sessions[C]?.home).toBeUndefined()
+    expect(homeOf(places, C)).toBeNull()
+    expect(places.sessions[C]?.task).toBe(true)
+    const said = (await listing(dir, ROOT_KEY, w.runs, w.program)) as Listing
+    expect(said.sessions.map((one) => one.id)).toContain(C)
+    expect(said.own).toBeNull()
+    /* The page opens it at the root: listed there, still not its own, still no home. */
+    expect('code' in (await w.runs.open({ what: 'session', projectPath: dir, place: ROOT, session: C, cols: 100, rows: 30 }, viewer))).toBe(false)
+    places = recorded(dir)
+    expect(places.places[ROOT_KEY]?.own).toBeUndefined()
+    expect(ownOf(places, ROOT_KEY)).toBeNull()
+    expect(places.sessions[C]?.home).toBeUndefined()
+    expect(homeOf(places, C)).toBeNull()
+    w.runs.endAll()
+  })
+
+  test('after a restart a task started with no place is still found by its id, listed at the root, and not its own', async () => {
+    const dir = project()
+    const w = world()
+    await placelessTask(dir, w)
+    w.runs.endAll()
+    /* A restart: a fresh `Runs` over the same project record. */
+    const again = world()
+    again.names(dir)
+    expect(again.runs.taskView(C, dir)).toMatchObject({ projectPath: dir, place: { epic: null, parts: [] } })
+    const said = (await listing(dir, ROOT_KEY, again.runs, again.program)) as Listing
+    expect(said.sessions.map((one) => one.id)).toContain(C)
+    expect(said.own).toBeNull()
+    expect('code' in (await again.runs.open({ what: 'session', projectPath: dir, place: ROOT, session: C, cols: 100, rows: 30 }, viewer))).toBe(false)
+    const places = recorded(dir)
+    expect(places.places[ROOT_KEY]?.sessions).toContain(C)
+    expect(places.places[ROOT_KEY]?.own).toBeUndefined()
+    expect(ownOf(places, ROOT_KEY)).toBeNull()
+    expect(places.sessions[C]?.home).toBeUndefined()
+    expect(homeOf(places, C)).toBeNull()
+    again.runs.endAll()
   })
 
   test('a conversation OpenCode never names in time is reported failed, in words, and runs on under its run’s id', async () => {

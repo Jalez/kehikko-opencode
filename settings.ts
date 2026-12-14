@@ -15,8 +15,40 @@ import { foldersIssue, foldersOf } from './folders.ts'
  *
  * What is NOT a setting here, on purpose: anything that lets OpenCode act without asking where the
  * person's own configuration asks (`--auto`, `permission: "allow"`). The approval choice can only
- * make OpenCode ask more.
+ * make OpenCode ask more. The one exception is the person's own choice for conversations Kehikot
+ * starts for a space ("Permission mode for runs that spaces start", `spaceRunMode`): nobody watches
+ * those, so a question stops one for good. It covers EDITS ONLY: the session's plugin answers "once"
+ * to OpenCode's `edit` question (`spaceRunRule`), and to nothing else. Every shell command still asks
+ * and reaches the Inbox. Nothing is written into the configuration, `--auto` is never passed, and a
+ * `deny` of the person's is never reached (OpenCode refuses those without asking).
  */
+
+/** "Permission mode for runs that spaces start": edit questions answered (the default). */
+export const SPACE_RUN_EDITS = 'edits'
+/**
+ * "Permission mode for runs that spaces start": the person's own default. No rule: every question is
+ * asked as their configuration and the approvals setting say. A conversation the person opens is
+ * always run so.
+ */
+export const SPACE_RUN_YOURS = 'yours'
+
+/**
+ * The one kind of OpenCode permission question a run for a space may have answered for it: an edit (`edit`,
+ * which covers edit, write and patch). Never `bash`, `external_directory`, `doom_loop`, a web fetch or any other.
+ */
+export const SPACE_RUN_ANSWERS = ['edit'] as const
+
+/**
+ * What the plugin of a run for a space answers for it, for a choice: the kinds of question answered "once".
+ * Edits only (the default): edits. The person's own default, and anything else, nothing (`settingsOf` reads a
+ * value that is no choice — an older "auto", "allow", "bypass" — as the default before it gets here).
+ */
+export function spaceRunRule(mode: string): { mode: string; approve: string[] } | null {
+  if (mode === SPACE_RUN_EDITS) return { mode, approve: [...SPACE_RUN_ANSWERS] }
+  return null
+}
+
+export type SpaceRunRule = NonNullable<ReturnType<typeof spaceRunRule>>
 
 export const SETTINGS_FILE = `${KEHIKOT_DIR}/opencode/settings.json`
 
@@ -53,6 +85,19 @@ export const SETTINGS: SettingField[] = agentSettingFields(
       default: 'default',
       personOnly: true,
     },
+    {
+      key: 'spaceRunMode',
+      label: 'Permission mode for runs that spaces start',
+      description:
+        'For conversations Kehikot starts for a space, never ones you open: nobody watches those, so a question stops one. Edits only lets it edit files in the project without asking. Every shell command still asks, and the run waits for you in the Inbox. Nothing your config denies is allowed. A run that only reads stays read-only. Applies when a run starts or resumes.',
+      type: 'choice',
+      choices: [
+        { value: SPACE_RUN_EDITS, label: 'Edits only: edits without asking; every shell command asks (Inbox)' },
+        { value: SPACE_RUN_YOURS, label: 'Your default: edits and commands ask as your config says (Inbox)' },
+      ],
+      default: SPACE_RUN_EDITS,
+      personOnly: true,
+    },
   ]),
 )
 
@@ -60,9 +105,11 @@ export const SETTINGS: SettingField[] = agentSettingFields(
 export interface Settings extends AgentSettings {
   agent: string
   approvals: string
+  /** "Permission mode for runs that spaces start" (`spaceRunRule`). */
+  spaceRunMode: string
 }
 
-export const DEFAULTS: Settings = { resumeCutOff: AGENT_DEFAULTS.resumeCutOff, model: AGENT_DEFAULTS.model, agent: '', approvals: 'default', folders: [], wakeOnMessages: AGENT_DEFAULTS.wakeOnMessages, actOnMessages: AGENT_DEFAULTS.actOnMessages, remindTurnEnd: AGENT_DEFAULTS.remindTurnEnd }
+export const DEFAULTS: Settings = { resumeCutOff: AGENT_DEFAULTS.resumeCutOff, model: AGENT_DEFAULTS.model, agent: '', approvals: 'default', spaceRunMode: SPACE_RUN_EDITS, folders: [], wakeOnMessages: AGENT_DEFAULTS.wakeOnMessages, actOnMessages: AGENT_DEFAULTS.actOnMessages, remindTurnEnd: AGENT_DEFAULTS.remindTurnEnd }
 
 /**
  * A model as OpenCode takes one: `provider/model`, no spaces, no quotes. Narrower than the kit's model rule
