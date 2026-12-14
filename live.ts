@@ -29,13 +29,13 @@ import { placeKey, readPlaceKey } from './place.ts'
 import { type SpaceStep } from './spaces.ts'
 import { PERSON_FRAME, cutOffs, cutOffWords, lastPrompt, midTurn, type CutOff } from './cutoff.ts'
 import { LABEL_CHARS, PROGRAM, WORDS, headOf, home, learnSession, learnedSession, recordFile, type Able, type Active, type ActiveStatus, type Program, type Running, type State } from './program.ts'
-import { PLACE_TOKEN, recordedFolder, assign, attach, born, currentAt, listedAt, readsOnly, startedForSpace, byToken, follow, homeOf, isDetached, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readSettings, recordedIds, sighted, stayDetached, passToken, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
+import { PLACE_TOKEN, recordedFolder, assign, attach, born, currentAt, listedAt, readsOnly, startedForSpace, byToken, follow, homeOf, isDetached, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readRefusedFolders, readSettings, recordedIds, sighted, stayDetached, passToken, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
 import { decisionReply, endReply, type AnswerWay, type Standing } from 'kehikot-agent-kit/serve/told'
 import { readKeptGuards, writeKeptGuards } from './restarted.ts'
 import { removeKit, sessionKit, sweepKits, writeUnguarded } from './skills.ts'
 import { WorkQueueLookup, askedProviders, keptAt, type FindProviders } from './workQueue.ts'
 import { sessionFlags, spaceRunRule, type SpaceRunRule } from './settings.ts'
-import { extraFolders } from './folders.ts'
+import { extraFolders, refusedLine, sameFolders } from './folders.ts'
 
 /** The project's flags without its chosen agent (protocol 2.126.0: one that only reads runs the plan agent). */
 const withoutAgent = (flags: readonly string[]): string[] => flags.filter((one, i) => one !== '--agent' && flags[i - 1] !== '--agent')
@@ -650,6 +650,13 @@ export interface Run {
   token: string | null
   /** The doors it was started with, by module id: what "Restart to load …" compares against. */
   doors: SessionDoor[]
+  /**
+   * The project's other folders it was started with (its config's `external_directory`, folders.ts):
+   * what "applies when the session restarts" compares against. Absent for a run started with none.
+   */
+  folders?: string[]
+  /** Why folders on the project's list were not given to it when it was started (folders.ts `refusedFolders`). */
+  leftOut?: string[]
   /** Its `--mcp-config` file, removed when the process ends. */
   config: string | null
   /** Its own folder (`sessionKit` in skills.ts: its skills and its context hook), removed when the process ends. */
@@ -2620,18 +2627,41 @@ export class Runs {
   }
 
   /**
+   * Whether the project's other folders (folders.ts) are not the ones `run` was started with: a
+   * change the person made applies when the session restarts. Never for a view of a session started
+   * elsewhere: it was given no folders of this module's.
+   */
+  foldersChanged(run: Run): boolean {
+    if (run.what !== 'session' || run.ended || run.joined) return false
+    return !sameFolders(extraFolders(readSettings(run.projectPath).folders, run.cwd || run.projectPath), run.folders ?? [])
+  }
+
+  /**
+   * The person saved the project's settings: each running session of that project whose other
+   * folders are now not the ones it has is told so, for the line that offers a restart, and told
+   * again when they are the same once more.
+   */
+  settingsSaved(projectPath: string): void {
+    for (const run of this.runs.values()) {
+      if (run.what !== 'session' || run.projectPath !== projectPath) continue
+      const changed = this.foldersChanged(run)
+      for (const viewer of run.viewers) viewer.say({ session: run.settled ?? run.id, folders: changed ? 'changed' : 'same' })
+    }
+  }
+
+  /**
    * End a session whose project's folder was renamed under it, so that it is resumed in the new
    * folder: only on a person's press, and never while it is working. Its viewers are closed with
    * `CLOSED.moved` and open it again, which resumes the same session with the new folder as its
    * working directory. A sentence when it is not done.
    */
-  restartIn(id: string, why: 'moved' | 'doors' = 'moved'): true | string {
+  restartIn(id: string, why: 'moved' | 'doors' | 'folders' = 'moved'): true | string {
     const run = this.find(id)
     if (!run) return 'That session is not running.'
     if (why === 'moved' && run.cwd === runHome(run)) return 'That session already runs in its project’s folder.'
     if (run.state === 'working') return 'It is working. Restart it when it is idle.'
     run.restarting = true
-    this.log(`opencode: ${run.settled ?? run.id} is ended by a person to be resumed ${why === 'doors' ? 'with the doors of its kehikko now' : `in ${run.projectPath}`}`)
+    this.log(`opencode: ${run.settled ?? run.id} is ended by a person to be resumed ${why === 'doors' ? 'with the doors of its kehikko now' : why === 'folders' ? 'with the project’s other folders now' : `in ${run.projectPath}`}`)
     kill(run.pty)
     return true
   }
@@ -2824,7 +2854,10 @@ export class Runs {
     const spaceRun = !prepare && (asked.task === true || startedForSpace(projectPath, settled) || (!!settled && this.taskIds.has(settled))) ? this.spaceRunOf(settings.spaceRunMode, able) : null
     /* Its folder (`OPENCODE_CONFIG_DIR`): the doors, the plugin, the skills the person wrote for the
        kehikko and those of every module on it, for this one process, removed with it (skills.ts). */
-    const kit = able.configures ? await sessionKit(doors, { base: this.options.configBase, fetch: this.options.fetch, log: this.log, token, present, everywhere, kehikkoSkills, settings: { ...settings, folders: extraFolders(settings.folders, projectPath) }, tools: Boolean(able.tools), readOnly: prepare, spaceRun, unguarded: unguardedHook(await this.workQueue.fresh()) }).catch((error: unknown) => {
+    /* The folders beside the project the person gave this project's sessions (folders.ts), in its config. */
+    const folders = able.configures ? extraFolders(settings.folders, projectPath) : []
+    const refused = able.configures ? readRefusedFolders(projectPath) : []
+    const kit = able.configures ? await sessionKit(doors, { base: this.options.configBase, fetch: this.options.fetch, log: this.log, token, present, everywhere, kehikkoSkills, settings: { ...settings, folders }, tools: Boolean(able.tools), readOnly: prepare, spaceRun, unguarded: unguardedHook(await this.workQueue.fresh()) }).catch((error: unknown) => {
       this.log(`opencode: the session's folder could not be written — ${error instanceof Error ? error.message : String(error)}`)
       return null
     }) : null
@@ -2935,6 +2968,8 @@ export class Runs {
       ended: false,
       token,
       doors,
+      ...(folders.length ? { folders } : {}),
+      ...(refused.length ? { leftOut: refused } : {}),
       config: null,
       plugin: kit?.dir ?? null,
       owned: false,
@@ -2959,6 +2994,10 @@ export class Runs {
     if (unchecked) {
       this.log(`opencode: ${settled} was resumed without asking whether it is open elsewhere — ${unchecked === 'too-old' ? 'this copy cannot be asked' : 'the asking failed'}`)
       run.screen.write(uncheckedLine(this.program.name, unchecked))
+    }
+    if (refused.length) {
+      this.log(`opencode: ${settled ?? id} was started without folders on its project's list — ${refused.join(' ')}`)
+      run.screen.write(refusedLine(refused))
     }
     this.recount(projectPath)
     if (settled) this.remember(run, asked.place)
@@ -3111,8 +3150,11 @@ export class Runs {
       ...(run.joined && !run.owned ? { background: elsewhereOf(run.joined) } : {}),
       ...(run.copyOf ? { copyOf: elsewhereOf(run.copyOf) } : {}),
       ...(run.unchecked ? { unchecked: run.unchecked } : {}),
+      ...(run.leftOut ? { leftOut: run.leftOut } : {}),
       /* The project's folder was renamed while it ran: the program still has the old one. */
       ...(run.what === 'session' && movedWord(run).moved ? movedWord(run) : {}),
+      /* The person changed the project's other folders since it started: they apply when it restarts. */
+      ...(this.foldersChanged(run) ? { folders: 'changed' } : {}),
     })
     /* On screen until the page says otherwise: a view connects when it is shown, unless its
        opening said it is not (behind another view, or on a page the host keeps hidden). */

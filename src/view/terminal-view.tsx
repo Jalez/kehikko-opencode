@@ -36,6 +36,8 @@ export interface Said {
   copyOf?: Elsewhere
   /** The session was resumed without the program having been asked whether it runs elsewhere, and why. */
   unchecked?: 'too-old' | 'failed'
+  /** Why folders on the project's list were not given to the session when it was started, a sentence each. */
+  leftOut?: string[]
   /**
    * The project's folder was renamed while the session ran: where it is now, or null when the
    * program runs in its project's folder. Said on opening and when the server follows a rename.
@@ -43,6 +45,11 @@ export interface Said {
   moved?: string | null
   /** The folder the program was started in, and still has as its project root. */
   cwd?: string
+  /**
+   * The project's "Other folders sessions may work in" are not the ones the session was started
+   * with (`changed`), or are again (`same`): they apply when it restarts. Said on opening and on a save.
+   */
+  folders?: 'changed' | 'same'
   /** The session's context (meter.ts), and why Compact and Clear cannot be pressed now — null when they can. */
   meter?: { session: string; context: Context | null; ready: string | null }
   /** The server's answer to Compact or Clear: typed, or why not. */
