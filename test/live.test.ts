@@ -2576,6 +2576,71 @@ describe('a conversation’s place, on every Kehikot door (protocol 2.4.0)', () 
     expect(w.runs.restartIn(B, 'doors')).toBe(true)
   })
 
+  test('a save that changes the project’s other folders tells the viewers it applies on a restart, says so again on opening, and a restart for that is taken', async () => {
+    const dir = project()
+    const one = project()
+    const w = world({ configures: true, configBase: project(), doors: async () => null })
+    w.records(dir, A)
+    const viewer = new Watcher()
+    const run = (await w.runs.open(ask(dir, A), viewer)) as Run
+    await settle()
+    expect(viewer.said[0]).toMatchObject({ opened: 'resumed', session: A })
+    expect(viewer.said[0]).not.toHaveProperty('folders')
+    writeSettings(dir, { ...readSettings(dir), folders: [one] })
+    w.runs.settingsSaved(dir)
+    expect(viewer.said.at(-1)).toEqual({ session: A, folders: 'changed' })
+    const late = new Watcher()
+    await w.runs.open(ask(dir, A), late)
+    await settle()
+    expect(late.said[0]).toMatchObject({ opened: 'attached', folders: 'changed' })
+    writeSettings(dir, { ...readSettings(dir), folders: [] })
+    w.runs.settingsSaved(dir)
+    expect(viewer.said.at(-1)).toEqual({ session: A, folders: 'same' })
+    /* Never forced while it works: OpenCode takes what it is given only at its prompt. */
+    run.state = 'working'
+    expect(w.runs.restartIn(A, 'folders')).toBe('It is working. Restart it when it is idle.')
+    run.state = 'finished'
+    expect(w.runs.restartIn(A, 'folders')).toBe(true)
+    expect(w.logged.some((line) => line.includes('with the project’s other folders now'))).toBe(true)
+    await settle()
+    expect(viewer.closed).toMatchObject({ code: CLOSED.moved })
+  })
+
+  test('a refused folder that was saved is left out, and said: in the terminal, the log and to the page', async () => {
+    const dir = project()
+    const one = project()
+    const secret = join(process.env.HOME!, '.claude', 'x')
+    const { ok, value } = writeSettings(dir, { ...readSettings(dir), folders: [one] }) as { ok: true; value: object }
+    expect(ok).toBe(true)
+    /* As a module before the list refused it, or a hand, left it in the file. */
+    writeFileSync(join(dir, '.kehikot', 'opencode', 'settings.json'), JSON.stringify({ ...value, folders: [one, secret] }))
+    const w = world({ configures: true, configBase: project(), doors: async () => null })
+    const viewer = new Watcher()
+    const run = (await w.runs.open(ask(dir, null), viewer)) as Run
+    await settle()
+    expect(run.folders).toEqual([one])
+    const why = `${secret} is where your keys or accounts are kept; sessions are not given it.`
+    expect(run.leftOut).toEqual([why])
+    expect(viewer.said[0]).toMatchObject({ leftOut: [why] })
+    expect(viewer.out).toContain(why)
+    expect(w.logged.some((line) => line.includes(why))).toBe(true)
+  })
+
+  test('a session started with the project’s other folders is not told they changed until they do', async () => {
+    const dir = project()
+    const one = project()
+    writeSettings(dir, { ...readSettings(dir), folders: [one] })
+    const w = world({ configures: true, configBase: project(), doors: async () => null })
+    w.records(dir, A)
+    const viewer = new Watcher()
+    const run = (await w.runs.open(ask(dir, A), viewer)) as Run
+    await settle()
+    expect(run.folders).toEqual([one])
+    expect(viewer.said[0]).not.toHaveProperty('folders')
+    w.runs.settingsSaved(dir)
+    expect(viewer.said.at(-1)).toEqual({ session: A, folders: 'same' })
+  })
+
   test('a conversation that belongs to no kehikko is no Inbox item: the page of a kehikko with none says so instead', async () => {
     const dir = project()
     const other = project()
