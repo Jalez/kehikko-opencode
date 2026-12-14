@@ -859,7 +859,14 @@ export function activityRows(runs: Iterable<Run>, project: string | null = null,
   }
   /* What the conversations' records say besides their state: work a restart cut off, one woken after it (`recover`). */
   for (const row of more) {
-    if (said.has(row.id) || (project !== null && row.project !== project)) continue
+    if (project !== null && row.project !== project) continue
+    /* What a conversation said its finished turn was (`tellAdopted`, #748) stands for the plain finished line its state makes. */
+    const plain = said.has(row.id) && row.state === 'done' && row.session === row.id ? rows.findIndex((one) => one.id === row.id && one.state === 'done' && !one.event) : -1
+    if (plain >= 0) {
+      rows[plain] = row
+      continue
+    }
+    if (said.has(row.id)) continue
     said.add(row.id)
     rows.push(row)
   }
@@ -1280,6 +1287,8 @@ export class Runs {
       find: (id) => this.find(id),
       followed: () => this.followers.size,
       say: (stated) => {
+        /* Back at work: what it said its last turn was is over (`tellAdopted`). */
+        if (stated.state === 'working') this.toldAdopted.delete(stated.session)
         for (const follower of this.followers) follower.state(stated)
       },
       changed: () => this.changed(),
@@ -2850,8 +2859,8 @@ export class Runs {
       while (this.toldAdopted.size > 64) this.toldAdopted.delete(this.toldAdopted.keys().next().value!)
       this.changed()
       const listed = this.activity(projectPath)
-      /* A line the conversation already has by its state stands instead of this one (`activityRows`). */
-      const stands = !listed.includes(row) ? (listed.some((one) => one.id === hit.id) ? 'state' : 'nowhere') : this.shownIn(projectPath) ? 'now' : 'kept'
+      /* Its finished line once it stops (`activityRows`); said to the host now, or kept until a page of the project passes it on. */
+      const stands = listed.includes(row) || listed.some((one) => one.id === hit.id) ? (this.shownIn(projectPath) ? 'now' : 'kept') : 'nowhere'
       return endReply(told.kind, stands)
     }
     return null
@@ -2885,7 +2894,15 @@ export class Runs {
    */
   private tellUnheard(run: Run, token: string, kind: TurnKind, words: string): string {
     const id = run.settled ?? run.id
-    if (kind !== DECISION_EVENT) return endReply(kind, run.joined || this.activity(run.projectPath).some((row) => row.id === id) ? 'state' : 'nowhere')
+    if (kind !== DECISION_EVENT) {
+      /* Its turn's end is not heard, but it was told (#748): when it stops working, its line is this finished
+         one, in these words; a new turn takes it back (`become`). */
+      run.turnEnd = turnEnd({ told: { kind, label: words || (kind === RESEARCH_COMPLETE_EVENT ? run.label || 'Research' : '') }, waking: 0 })
+      this.changed()
+      if (!run.joined && !this.activity(run.projectPath).some((row) => row.id === id)) return endReply(kind, 'nowhere')
+      /* Whether a page passes this project's list on to the host now; else it is kept until one does, and the agent is told so. */
+      return endReply(kind, this.shownIn(run.projectPath) ? 'now' : 'kept')
+    }
     const end = turnEnd({ told: { kind, label: words }, waking: 0 })
     run.decision = { ...end, at: this.now() }
     if (run.settled) this.keepDecision(run.projectPath, run.settled, run.decision)
@@ -3122,6 +3139,8 @@ export class Runs {
       this.log(`opencode: ${run.settled ?? run.id} said it is waiting before its first turn — not taken as needing anyone`)
       return
     }
+    /* Its turns are not heard: one that goes back to work has left what it was told before (`tellUnheard`). */
+    if (state === 'working' && run.secret === null) run.turnEnd = null
     run.state = state
     run.stateSince = this.entered(run.projectPath, run.settled ?? run.id, state)
     if (live) run.turned = live.turned
