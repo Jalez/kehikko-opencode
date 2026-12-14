@@ -18,6 +18,8 @@ export { currentAt, listedAt }
 import { restartOf } from 'kehikot-agent-kit/record/restart'
 
 import { isKehikkoKey, placeKey, readPlaceKey, sortedParts, spaceKeyOf, type Place } from './place.ts'
+import type { NamedPlace } from 'kehikot-agent-kit/run/place'
+export type { NamedPlace } from 'kehikot-agent-kit/run/place'
 
 /** A place token's spelling (protocol 2.4.0, `PLACE_TOKEN`). Written out here until the protocol pin moves. */
 export const PLACE_TOKEN = /^[A-Za-z0-9_-]{22,64}$/
@@ -271,22 +273,6 @@ export interface Places {
    * is the space's entry now (`foldPlaces`). Not written as a field of its own — they go back into `places`.
    */
   filed?: Record<string, PlaceEntry>
-}
-
-/** A place with the names a person knows it by. */
-export interface NamedPlace extends Place {
-  /** What the kehikko is called now. Stored for reading, never compared. */
-  kehikkoName?: string
-  /** The host's row number for it today. Stored beside a key as a note, never compared. */
-  kehikkoId?: number
-  /**
-   * What a person calls each of `parts`, in the same order. Never stored and
-   * never compared: it is carried so that a notice can name the place in
-   * words (see `Notice` in live.ts).
-   */
-  partNames?: string[]
-  /** The space the host said the place is (`context.space`, root first): what it is filed under, by its ids, and named by. */
-  space?: SpaceStep[]
 }
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string }
