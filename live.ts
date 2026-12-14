@@ -10,6 +10,7 @@ import { WAITING, saidName } from './names.ts'
 import { CLOSED_ORPHANED, ORPHANED, type Top } from 'kehikot-agent-kit/serve/top'
 import { inFolders, resumeFolder, startFolder } from 'kehikot-agent-kit/serve/folder'
 import { liveState } from 'kehikot-agent-kit/serve/live'
+import { FactsPush } from 'kehikot-agent-kit/serve/facts-push'
 import { QuestionWakes, answersQuestion } from 'kehikot-agent-kit/serve/answer-wake'
 import { hadTurn } from 'kehikot-agent-kit/record/restart'
 import { activityPlace, needsYouDetail, needsYouQuestion, type Waiting } from 'kehikot-agent-kit/serve/needs-you'
@@ -2518,6 +2519,7 @@ export class Runs {
     })
     run.pty.onExit(({ exitCode }) => {
       run.ended = true
+      if (run.token) this.facts.ended(run.token)
       removeKit(run.plugin)
       run.idle?.()
       this.runs.delete(run.id)
@@ -2921,7 +2923,64 @@ export class Runs {
     this.changed()
   }
 
+  /**
+   * Protocol 2.179.0: the host is told when a session's place or facts move (`content.changed`, topic `facts`, the
+   * kit's `serve/facts-push`), and reads that session once, instead of asking every session each minute. Every change
+   * passes `changed`, which offers each live session's token; what the host would be answered (`factsDigest`) decides
+   * whether anything moved. At most once a second per session.
+   */
+  private factsPush: FactsPush | null = null
+  /* Made at first use, once the options are there (`host()` reads them). */
+  private get facts(): FactsPush {
+    return (this.factsPush ??= new FactsPush({
+      /* Only to the host that started this module: with none (a test, a server run by hand) nobody is told. */
+      tell: (token) => (this.host() === null ? Promise.resolve(false) : askHost('content.changed', { topic: 'facts', token }, { module: ID }).then((asked) => asked.ok, () => false)),
+      digest: (token) => this.factsDigest(token),
+      /* A host that started again is told every live session at once, not at their next move (the host's news feed). */
+      ...(this.host() === null ? {} : { host: { module: ID, live: () => this.liveTokens() } }),
+    }))
+  }
+  /** What was last offered of each conversation no run here holds: it is told again only when that changes. */
+  private readonly factsOffered = new Map<string, string>()
+
+  /** What the host would be answered about a run's session, cheaply: its place, whether it works and its folder. Null for no run. */
+  private factsDigest(token: string): string | null {
+    const run = [...this.runs.values()].find((one) => one.what === 'session' && one.token === token && !one.ended)
+    if (!run) return null
+    const state = this.standing(run).state
+    const working = state === 'busy' || state === 'asks' ? true : state === 'idle' || state === 'typing' ? false : null
+    return JSON.stringify([run.at ?? null, working, run.cwd ?? null])
+  }
+
+  /** The tokens of every live session: the runs here, and the conversations seen running elsewhere, by the places record. */
+  private *liveTokens(): Iterable<string> {
+    for (const run of this.runs.values()) if (run.what === 'session' && run.token && !run.ended) yield run.token
+    for (const one of this.unviewed.values()) {
+      const read = readPlaces(one.projectPath)
+      const token = read.ok && Object.hasOwn(read.value.sessions, one.session) ? read.value.sessions[one.session]!.token : undefined
+      if (token) yield token
+    }
+  }
+
+  /** Offer every live session's move to the host: the runs here by their token, and the conversations seen elsewhere when theirs changed. */
+  private offerMoves(): void {
+    /* `changed` may run while the fields are still being set. */
+    if (!this.options) return
+    for (const run of this.runs.values()) if (run.what === 'session' && run.token && !run.ended) this.facts.moved(run.token)
+    for (const one of this.unviewed.values()) {
+      const said = JSON.stringify([one.at, one.state])
+      if (this.factsOffered.get(one.session) === said) continue
+      this.factsOffered.delete(one.session)
+      this.factsOffered.set(one.session, said)
+      while (this.factsOffered.size > 512) this.factsOffered.delete(this.factsOffered.keys().next().value!)
+      const read = readPlaces(one.projectPath)
+      const token = read.ok && Object.hasOwn(read.value.sessions, one.session) ? read.value.sessions[one.session]!.token : undefined
+      if (token) this.facts.moved(token, true)
+    }
+  }
+
   private changed(): void {
+    this.offerMoves()
     for (const follower of this.followers) {
       const rows = this.activity(follower.project ?? null)
       const text = JSON.stringify(rows)

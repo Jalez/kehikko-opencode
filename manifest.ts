@@ -89,6 +89,9 @@ export const PREFERRED_PORT = 8130
  *   same in every agent module.
  * - **`uses: ['activity:report']`** (1.5.0): the whole list of its sessions' states, for the Inbox;
  *   **`uses: ['events:emit']`, `emits: [NOTICES]`** for a host that does not answer the list.
+ * - **`uses: ['content:report']`** (protocol 2.179.0): `content.changed` with `topic: 'facts'` and a session's token,
+ *   when that session's place or facts move (`FactsPush`, the agent kit's `serve/facts-push`), so the host reads it
+ *   once instead of asking every session each minute. A host before 2.179.0 drops both and asks on its clock.
  * - **`uses: ['steps:record']`** (protocol 2.124.0): a conversation started for a step adds each turn to
  *   the step's record with `record.add` (stepRecord.ts): what the agent did, and what the person said where
  *   the module can read it, one summary line each. A host before 2.124.0 does not answer it; nothing is
@@ -173,7 +176,7 @@ export const MANIFEST: Manifest = manifestSchema.parse({
   reveal: 'over',
   declares: {
     protocol: `>=${PROTOCOL} <${PROTOCOL + 1}`,
-    uses: ['events:emit', 'activity:report', 'agents:message', 'view:expand', 'state:keep', 'services:read', 'steps:record', 'spaces:read'],
+    uses: ['events:emit', 'activity:report', 'agents:message', 'view:expand', 'state:keep', 'services:read', 'steps:record', 'spaces:read', 'content:report'],
     /* skillPrefix (protocol 2.149.0): a person runs a skill in OpenCode as `/name`, so an empty module says that command. */
     agentSessions: { loadsSkills: true, installsSkills: true, skillPrefix: '/' },
     storage: true,
