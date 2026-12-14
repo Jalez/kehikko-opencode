@@ -41,6 +41,7 @@ describe('the page', () => {
     const kit = modules.filter((id) => id.includes('/node_modules/kehikot-agent-kit/'))
     expect(kit.map((id) => id.split('/node_modules/kehikot-agent-kit/')[1]).sort()).toEqual([
       'dist/page/answers.js',
+      'dist/page/elsewhere.js',
       'dist/page/frames.js',
       'dist/page/input.js',
       'dist/page/keep-last.js',
@@ -49,6 +50,7 @@ describe('the page', () => {
       'dist/page/no-conversation.js',
       'dist/page/place.js',
       'dist/page/session-view.js',
+      'dist/page/sessions-core.js',
       'dist/page/settle-size.js',
       'dist/page/terminal-view.js',
       'dist/page/told.js',
