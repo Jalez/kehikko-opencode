@@ -17,7 +17,7 @@ import { activityPlace, needsYouDetail, needsYouQuestion, type Waiting } from 'k
 import { checkFolder } from './runFolder.ts'
 import { PROJECT_ID, projectFile, readProjectFile } from 'kehikot-module-protocol'
 import { PREPARE_SAYS } from 'kehikot-module-protocol'
-import { RESUME_WINDOW_MS, cutOffByRestart, keepsCutOffMark, restartOf, resumeLine } from 'kehikot-module-protocol'
+import { restartOf, resumeLine } from 'kehikot-module-protocol'
 import type { RunSockets } from 'kehikot-module-protocol/run'
 import { workFactsOf, askHost, messageDelivery, mintTicket, pasted, sameTicket, watchKnownProjects, type DeliverySession, type KnownProjects, type KnownProjectsOptions, startingHost } from 'kehikot-module-protocol/serve'
 import type { DeliveryState, MessageReadResult, RecordedPlaceResult, SessionFacts } from 'kehikot-module-protocol'
@@ -27,9 +27,9 @@ import { emptyPrompt, promptAfter, typedByPerson, type Prompt } from 'kehikot-ag
 import { Gauges, contextOf, type Context, type Reported } from './meter.ts'
 import { placeKey, readPlaceKey, spaceOf } from './place.ts'
 import { type SpaceStep } from './spaces.ts'
-import { PERSON_FRAME, cutOffs, cutOffWords, lastPrompt, midTurn, type CutOff } from './cutoff.ts'
+import { PERSON_FRAME, cutOffs, cutOffWords, lastPrompt, midTurn } from './cutoff.ts'
 import { LABEL_CHARS, PROGRAM, WORDS, headOf, home, learnSession, learnedSession, recordFile, type Able, type Active, type ActiveStatus, type Program, type Running, type State } from './program.ts'
-import { PLACE_TOKEN, recordedFolder, assign, attach, born, currentAt, listedAt, readsOnly, startedForSpace, byToken, follow, homeOf, isDetached, isPlaceless, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readRefusedFolders, readSettings, recordedIds, sighted, stayDetached, passToken, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
+import { PLACE_TOKEN, recordedFolder, assign, attach, born, currentAt, listedAt, readsOnly, startedForSpace, byToken, follow, homeOf, isDetached, isPlaceless, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readRefusedFolders, readSettings, recordedIds, sighted, stayDetached, passToken, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places } from './record.ts'
 import { decisionReply, endReply, type AnswerWay, type Standing } from 'kehikot-agent-kit/serve/told'
 import { readKeptGuards, writeKeptGuards } from './restarted.ts'
 import { removeKit, sessionKit, sweepKits, writeUnguarded } from './skills.ts'
@@ -51,6 +51,7 @@ import type { AgentTaskStopResult, TaskStep } from 'kehikot-module-protocol'
 import { fenced, sayable } from 'kehikot-agent-kit/run/fence'
 export { type Fenced, fenced, sayable } from 'kehikot-agent-kit/run/fence'
 import { size, readPlace, placeOf } from 'kehikot-agent-kit/run/place'
+import { Watch, type Stated, type Unviewed, type WatchPort } from 'kehikot-agent-kit/run/watch'
 export { placeName, readPlace, placeOf } from 'kehikot-agent-kit/run/place'
 import { type RecordedPlace, type Refusal, movedWord, runHome, elsewhereOf, sameProject as kitSameProject } from 'kehikot-agent-kit/run/project'
 export { type RecordedPlace, type Refusal, movedWord, runHome, type Elsewhere, elsewhereOf } from 'kehikot-agent-kit/run/project'
@@ -270,8 +271,6 @@ const STALE_WORK = 2 * 60_000
  * background session to view, so the views' part of this never applies.
  */
 const WATCH_EVERY = 7_000
-/** The longest wait between two askings after the asking has failed: it doubles up to this. */
-const WATCH_MOST = 60_000
 /**
  * How many notices one session may raise in a row, and how long until it may
  * raise one more. A session that finishes and, on the prompt queued behind
@@ -366,26 +365,12 @@ const TAKEN_AFTER = 5_000
 export const RESUME_LINE = resumeLine()
 /** The setting's words, as the page draws them. */
 export const RESUME_SETTING = 'Resume conversations cut off by a restart'
-/**
- * How recently a conversation recorded before this module kept a "working" mark must have last
- * grown to be judged by its transcript instead (`midTurn`): the update that brought this release
- * ended the sessions the old one held, and only their records say where they were.
- */
-const LEGACY_WINDOW = RESUME_WINDOW_MS
-/** How far back a conversation's cut-off tasks are told the first time its transcript is read. */
-const FIRST_LOOK = 24 * 60 * 60_000
-/** How often the transcripts of the watched projects' conversations are read for cut-off work, at most. */
-const CUTOFF_EVERY = 20_000
 /** How much of the end of a transcript is read for it. */
 const CUTOFF_TAIL = 1024 * 1024
 /** How long a "resumed after a restart" line stays in the Inbox when nobody opens the conversation. */
 const RESUMED_FOR = 24 * 60 * 60_000
-/**
- * How long after an Inbox line's `since` a conversation's going to work is still the program's own
- * answer to what the line is about, and not the person. Working that begins later than this is the
- * person's.
- */
-export const ENGAGED_GRACE = 30_000
+/** How long after an Inbox line's `since` a conversation's going to work is still the program's own answer: the agent kit's. */
+export { ENGAGED_GRACE } from 'kehikot-agent-kit/run/watch'
 
 /**
  * Why a socket was closed, as a number the page can act on. The sentence
@@ -754,12 +739,8 @@ export interface Notice {
   at: number
 }
 
-/** One session's state, as a feed says it. */
-export interface Stated {
-  session: string
-  state: State | null
-  since: number
-}
+/** One session's state, as a feed says it: the agent kit's. */
+export type { Stated } from 'kehikot-agent-kit/run/watch'
 
 /**
  * One session as the host's activity list says it (protocol 1.5.0, `activity.set`): the
@@ -1012,30 +993,10 @@ async function tailOfFile(file: string, most: number): Promise<string> {
 
 /**
  * A background session that belongs to one of a project's places and that no run here is a view
- * of — in the Claude module this file shares its shape with. OpenCode runs none: `active` never
- * lists a `background` kind, so this list stays empty. Its process is not
- * this module's and runs none of its hooks, so what it is doing is what the program says
- * (the program's list of processes — its processes by `--session` in `ps`, `active` in program.ts, which say no state), asked on the same clock as the views (`watch`).
- *
- * Built afresh on every asking from two things and nothing else: what the program says is running,
- * and the project's `places.json` — each place's sessions followed to where the conversation is now
- * (`headOf`). Never written anywhere.
+ * of: the agent kit's (`Unviewed`, run/watch), in the shape the Claude module shares. OpenCode runs
+ * none: `active` never lists a `background` kind, so this list stays empty.
  */
-export interface Unviewed {
-  /** The session the background process holds. */
-  session: string
-  /** The project (resolved) whose place holds it. */
-  projectPath: string
-  /** The place it belongs to: the one whose `current` it is, else the first that lists it. */
-  at: NamedPlace
-  label: string
-  state: State | null
-  since: number
-  /** Whether it has had a turn (`needsYou`). */
-  turned: boolean
-  /** A person had it on screen while it was waiting: not news. */
-  seen?: boolean
-}
+export type { Unviewed } from 'kehikot-agent-kit/run/watch'
 
 /** One page's place, as it said it (see `Runs.show`). */
 export interface Showing {
@@ -1160,12 +1121,8 @@ export class Runs {
   /** Where reports are posted. Set by whoever knows the port this server bound. */
   port: () => number | null
   private readonly watchEvery: number | null
-  /** The next asking about background sessions, while one is due (see `watch`). */
-  private watchTimer: ReturnType<typeof setTimeout> | null = null
-  /** An asking in flight: never two at once. */
-  private watchBusy = false
-  /** How many askings in a row have failed: the wait doubles with each, and only the first is logged. */
-  private watchFailed = 0
+  /** The background watch and what it recovers after a restart (the kit's `Watch`, over `watchPort`). */
+  private readonly watched: Watch<Run, Places>
   /**
    * The projects (resolved) whose places' background sessions are watched: every project a page or
    * an open has named since this server started. A project is named by the page framed in it, so
@@ -1186,18 +1143,8 @@ export class Runs {
   private readonly showing = new Map<string, Showing>()
   /** How many feeds each page has open: what it shows is kept only while one is (see `feeds`). */
   private readonly feeding = new Map<string, number>()
-  /** Where each project's places' sessions were followed to, kept while the record and what is running are unchanged. */
-  private readonly heads = new Map<string, { stamp: string; heads: Map<string, string> }>()
-  /** Each watched project's look at what was cut off while this module was not running (`recover`), once per project. */
-  private readonly recovering = new Map<string, Promise<void>>()
   /** The Inbox lines the projects' records hold besides the sessions' states (`recordRows`), by project. */
   private readonly extras = new Map<string, ActivityRow[]>()
-  /** What each transcript was when it was last read for cut-off work: its size and time, by project and session. */
-  private readonly cutRead = new Map<string, string>()
-  /** When the transcripts were last read for cut-off work (`CUTOFF_EVERY`). */
-  private cutAt = Number.NEGATIVE_INFINITY
-  /** When the person last typed a prompt in each conversation, as its record says (`heardPrompt`), by session. */
-  private readonly prompted = new Map<string, number>()
   /**
    * Where each token this process gave out was started — the place a session's hooks speak from
    * (context.ts) before its run exists, and after: a background conversation's is also kept in its
@@ -1228,6 +1175,7 @@ export class Runs {
     const every = options.every === undefined ? Math.min(REST_EVERY, this.quiet) : options.every
     if (every !== null) setInterval(() => this.rest(), every).unref?.()
     this.watchEvery = options.watchEvery === undefined ? WATCH_EVERY : options.watchEvery
+    this.watched = new Watch(this.watchPort(), { projects: this.projects, unviewed: this.unviewed, extras: this.extras })
     const meterEvery = options.meterEvery === undefined ? METER_EVERY : options.meterEvery
     if (meterEvery !== null) setInterval(() => this.meters(), meterEvery).unref?.()
     this.workQueue = new WorkQueueLookup(options.services ?? (async () => []), options.services ? keptAt(join(configDirOf(options.configBase), 'work-queue.json')) : null, this.now)
@@ -1238,494 +1186,131 @@ export class Runs {
     })
   }
 
+  /*
+   * The background watch, and what it recovers after a restart: the agent kit's (`Watch`, run/watch). Runs keeps
+   * what is called from elsewhere in this file, and by the tests.
+   */
+
   /** Whether an asking about background sessions is due or under way. */
   get watching(): boolean {
-    return this.watchTimer !== null || this.watchBusy
+    return this.watched.watching
   }
 
-  /** The runs that are views of a background session, still open. */
-  private views(): Run[] {
-    return [...this.runs.values()].filter((run) => run.what === 'session' && !run.ended && run.joined !== null)
-  }
-
-  /**
-   * Whether there is anything to ask about: a view of a background session, or a project whose
-   * places' background sessions are listed — the latter only while a page follows along, since
-   * nothing else reads that list.
-   */
-  private due(): boolean {
-    return this.views().length > 0 || (this.projects.size > 0 && this.followers.size > 0)
-  }
-
-  /**
-   * Watch the background sessions of this project's places from now on (see `Unviewed`): what
-   * every epic and part of it has running in the background is listed, whether or not anybody has
-   * a view of it here. Asked at once when it is new, and then on the clock.
-   */
+  /** Watch the background sessions of this project's places from now on (the kit's `know`). */
   know(projectPath: string): void {
-    if (this.projects.has(projectPath)) return
-    this.projects.add(projectPath)
-    if (!this.recovering.has(projectPath)) {
-      this.recovering.set(
-        projectPath,
-        this.recover(projectPath).catch((error: unknown) => this.log(`opencode: looking for what a restart cut off in ${projectPath} failed — ${error instanceof Error ? error.message : String(error)}`)),
-      )
-    }
-    this.kick()
+    this.watched.know(projectPath)
   }
 
   /** The look at what a restart cut off in this project, when one was begun (for a test, and for `start`). */
   recovered(projectPath: string): Promise<void> {
-    return this.recovering.get(projectPath) ?? Promise.resolve()
+    return this.watched.recovered(projectPath)
   }
 
-  /**
-   * What happened in this project's conversations while this module was not running — asked once,
-   * when a page or an open first names the project after this process started.
-   *
-   * ## A conversation a restart cut off mid-turn
-   *
-   * A OpenCode session started here is a child of this process (see `fresh` in program.ts), so a
-   * restart of the module or of Kehikot ends it. Each conversation's record carries `working` while
-   * this module sees it working; one still marked and no longer held by any process was cut off.
-   * A record from before that mark is judged by its transcript instead: grown in the last half
-   * hour, and its last turn not ended (`midTurn`).
-   *
-   * Each such conversation, at most once per interruption (the mark is cleared first), and never
-   * one a person ended here (ending it clears the mark): one Inbox line says its turn was cut off,
-   * and — unless the person turned off "Resume conversations cut off by a restart" in this project
-   * — the next time its place is opened it is resumed with one sentence of this module's
-   * (`RESUME_LINE`, see `start`). OpenCode has no background to wake it in unasked.
-   *
-   * ## Background work that did not finish
-   *
-   * Then every conversation's transcript is read for background tasks that were cut off or failed
-   * (`readCutOffs`), so what happened while this module was down is told too.
-   */
-  /** The conversations this process has begun to wake after a restart: each once. */
-  private readonly wakingNow = new Set<string>()
-
-  async recover(projectPath: string): Promise<void> {
-    const read = readPlaces(projectPath)
-    if (!read.ok) return
-    /* The ones that may have been cut off first, from the record and their transcripts; the program
-       is asked what is running only when there is one. */
-    const candidates: [string, PlaceEntry][] = []
-    for (const [id, entry] of Object.entries(read.value.sessions)) {
-      if (entry.ignored || this.find(id)) continue
-      /* Run in the background, its process is not this module's: a restart of this module ended only
-         a view of it, never the conversation. Never cut off; a mark kept for one is let go. */
-      if (entry.background) {
-        if (entry.working) markSession(projectPath, id, (one) => (one.working ? (delete one.working, true) : false))
-        continue
-      }
-      const at = placeEntryFor(read.value, id)
-      /* Whether it is still running is asked of the program below, once, for every candidate (protocol 2.110.0). */
-      if (at && cutOffByRestart({ running: false, background: entry.background, marked: Boolean(entry.working), legacy: entry.working ? null : await this.legacyOf(projectPath, id, entry) })) candidates.push([id, at])
-    }
-    const file = candidates.length ? this.program.find().file : null
-    const running = file ? await this.running(file) : ({ known: false, why: 'failed' } as const)
-    if (file && running.known) {
-      const settings = readSettings(projectPath)
-      const live = new Set(running.active.map((one) => one.session))
-      for (const [id, at] of candidates) {
-        if (live.has(id) || this.find(id) || this.wakingNow.has(id)) continue
-        /* Two checks of one start can overlap (the project known, and asked again): one wake each. */
-        this.wakingNow.add(id)
-        /* Once per interruption: the mark goes before anything else is tried. */
-        markSession(projectPath, id, (one) => {
-          if (!one.working) return false
-          delete one.working
-          return true
-        })
-        if (!settings.resumeCutOff) {
-          this.log(`opencode: ${id} was working when it was cut off by a restart; not resumed — "${RESUME_SETTING}" is off in ${projectPath}`)
-          markSession(projectPath, id, (one) => {
-            one.cutOff = { through: one.cutOff?.through ?? this.now(), open: [...(one.cutOff?.open ?? []), { at: this.now(), kind: 'turn' as const, summary: 'Its turn was cut off when Kehikot restarted', tasks: 1 }].slice(-8) }
-            return true
-          })
-          continue
-        }
-        /* Woken now, in this module's own terminal with nobody watching (protocol 2.110.0): opening it
-           with the flag set sends the sentence (`start`), so nobody has to open its place and say
-           "continue". If it cannot be opened now, the flag stays and it is told when its place is next
-           opened; until then one Inbox line says it was cut off. */
-        markSession(projectPath, id, (one) => {
-          one.cutOff = { through: one.cutOff?.through ?? this.now(), open: [...(one.cutOff?.open ?? []), { at: this.now(), kind: 'turn' as const, summary: 'Its turn was cut off when Kehikot restarted', tasks: 1 }].slice(-8) }
-          one.resumeLine = true
-          return true
-        })
-        /* Not waited on: one slow program to boot must not hold up the rest of this start. */
-        void this.start(projectPath, id, {
-          what: 'session',
-          projectPath,
-          projectId: projectIdAt(projectPath),
-          place: placeOf(at),
-          session: id,
-          unwatched: true,
-          cols: 120,
-          rows: 40,
-        })
-          .then((woke) => {
-            if ('code' in woke) this.log(`opencode: ${id} was working when it was cut off by a restart, and could not be woken now — ${woke.why}; it is told so when its place is next opened`)
-            else this.log(`opencode: ${id} was working when it was cut off by a restart — woken in the background and told so`)
-          })
-          .catch(() => {})
-      }
-    }
-    await this.readCutOffs(projectPath, true)
+  /** Read the transcripts of this project's conversations for background tasks that were cut off or failed (the kit's `readCutOffs`). */
+  readCutOffs(projectPath: string, now = false): Promise<void> {
+    return this.watched.readCutOffs(projectPath, now)
   }
 
-  /**
-   * Whether a conversation recorded before this module kept a `working` mark was cut off mid-turn:
-   * never read by this release (no `cutOff`), never run in the background, its transcript grown in
-   * the last half hour, and its last turn not ended.
-   */
-  private async legacyOf(projectPath: string, id: string, entry: SessionEntry): Promise<{ grewAgoMs: number; midTurn: boolean } | null> {
-    if (entry.cutOff || entry.background || entry.resumed) return null
-    const file = await recordFile(projectPath, id)
-    if (!file) return null
-    let grewAgoMs: number
-    try {
-      grewAgoMs = this.now() - (await stat(file)).mtimeMs
-    } catch {
-      return null
-    }
-    /* Not read at all when it is older than the window: the rule would say no anyway. */
-    if (grewAgoMs > LEGACY_WINDOW) return null
-    return { grewAgoMs, midTurn: midTurn(await tailOfFile(file, CUTOFF_TAIL)) }
+  /** The newest prompt the person typed in a conversation, as its record says (`lastPrompt`; a test says it here). */
+  heardPrompt(id: string, at: number): void {
+    this.watched.heardPrompt(id, at)
   }
 
-  /**
-   * Read the transcripts of this project's conversations for background tasks that were cut off or
-   * failed (cutoff.ts), and keep what is found in the record (`cutOff`): each task once, read up to
-   * the last one told; told until the person moves the conversation on. A transcript is read again
-   * only when it has grown, and only what is newer than the last one told — the first time, the
-   * last day of it. Not more often than `CUTOFF_EVERY` unless `now`.
-   */
-  async readCutOffs(projectPath: string, now = false): Promise<void> {
-    if (!now && this.now() - this.cutAt < CUTOFF_EVERY) return
-    if (!now) this.cutAt = this.now()
-    const read = readPlaces(projectPath)
-    if (!read.ok) return
-    const edits = new Map<string, (entry: SessionEntry) => boolean>()
-    for (const [id, entry] of Object.entries(read.value.sessions)) {
-      /* A conversation the program no longer has is asking nobody anything. */
-      if (entry.decision && !(await this.program.settled(projectPath, id, 0))) this.gone.add(id)
-      else this.gone.delete(id)
-      if (entry.ignored || !placeEntryFor(read.value, id)) continue
-      const since = entry.cutOff?.through ?? this.now() - FIRST_LOOK
-      const owed = entry.cutOff?.open ?? []
-      /* A "resumed after a restart" line still up: it goes once the person is in the conversation. */
-      const resumedAt = entry.resumed && !entry.resumed.told ? Date.parse(entry.resumed.at) : Number.NaN
-      const pending = owed.length > 0 || Number.isFinite(resumedAt) || entry.decision !== undefined
-      let fresh: CutOff[] = []
-      const file = await recordFile(projectPath, id)
-      if (file) {
-        let stamp = ''
-        let grown = 0
-        try {
-          const said = await stat(file)
-          stamp = `${said.size}@${said.mtimeMs}`
-          grown = said.mtimeMs
-        } catch {
-          if (!pending) continue
-        }
-        const key = `${projectPath}\0${id}`
-        if (stamp && this.cutRead.get(key) !== stamp) {
-          this.cutRead.set(key, stamp)
-          if (!(entry.cutOff && grown <= since && !pending)) {
-            const tail = await tailOfFile(file, CUTOFF_TAIL)
-            fresh = cutOffs(tail).filter((one) => one.at > since)
-            this.heardPrompt(id, lastPrompt(tail))
-          }
-        } else if (!pending) continue
-      } else if (!pending) continue
-      const open: CutOff[] = [...owed, ...fresh].slice(-8)
-      const latest = open.reduce((most, one) => Math.max(most, one.at), 0)
-      const dealt = open.length > 0 && this.engagedAfter(projectPath, id, latest, true)
-      const told = Number.isFinite(resumedAt) && this.engagedAfter(projectPath, id, resumedAt, false)
-      /* Answered in the conversation, as its record says. */
-      const answered = entry.decision !== undefined && this.engagedAfter(projectPath, id, entry.decision.at, false, true)
-      const next = { through: fresh.reduce((most, one) => Math.max(most, one.at), since), open: dealt ? [] : open }
-      const same = JSON.stringify(next) === JSON.stringify(entry.cutOff ?? null)
-      if (same && !told && !answered) continue
-      if (fresh.length) this.log(`opencode: ${id} — ${fresh.map((one) => one.summary).join('; ')}`)
-      if (dealt) this.log(`opencode: ${id} was taken up by the person since it was cut off; its Inbox line goes`)
-      if (told) this.log(`opencode: ${id} was taken up by the person since it was resumed; its Inbox line goes`)
-      edits.set(id, (one) => {
-        let edited = false
-        if (!same) {
-          one.cutOff = next
-          edited = true
-        }
-        if (answered && one.decision?.at === entry.decision?.at) {
-          delete one.decision
-          edited = true
-        }
-        if (told && one.resumed && !one.resumed.told) {
-          one.resumed.told = true
-          edited = true
-        }
-        return edited
-      })
-    }
-    const written = markSessions(projectPath, edits)
-    if (!written.ok) this.log(`opencode: ${written.error}`)
-    this.recount(projectPath)
-  }
-
-  /** The newest prompt the person typed in a conversation, as its record says (`lastPrompt`): kept, the newest few thousand. */
-  private heardPrompt(id: string, at: number): void {
-    if (!Number.isFinite(at) || at <= (this.prompted.get(id) ?? Number.NEGATIVE_INFINITY)) return
-    this.prompted.delete(id)
-    this.prompted.set(id, at)
-    if (this.prompted.size > 4096) this.prompted.delete(this.prompted.keys().next().value!)
-  }
-
-  /**
-   * Whether the person has been in a conversation since `since`: a prompt in its record after it
-   * (`prompted`, where the program's record is read), whichever process the conversation runs in;
-   * typing into a terminal of this module that holds it; and, when `working` counts, it going to
-   * work later than `ENGAGED_GRACE` after — as a run here, the sweep of what runs elsewhere or the
-   * record says. What ends an Inbox line about the conversation that it was there to ask the person
-   * to look at. `sent`: only what
-   * they sent counts, as the program's record says; what they send in a terminal here is heard by `type`.
-   */
+  /** Whether the person has been in a conversation since `since` (the kit's `engagedAfter`). */
   engagedAfter(projectPath: string, id: string, since: number, working: boolean, sent = false): boolean {
-    if ((this.prompted.get(id) ?? Number.NEGATIVE_INFINITY) > since) return true
-    if (sent) return false
-    for (const run of this.runs.values()) {
-      if (run.what !== 'session') continue
-      if (run.settled !== id && run.id !== id && run.joined?.session !== id) continue
-      if (run.typedAt > since) return true
-      if (working && run.state === 'working' && run.stateSince > since + ENGAGED_GRACE) return true
-    }
-    if (!working) return false
-    const unviewed = this.unviewed.get(id)
-    if (unviewed?.state === 'working' && unviewed.since > since + ENGAGED_GRACE) return true
-    const stated = this.stated.get(id) ?? (() => {
-      const read = readPlaces(projectPath)
-      return read.ok ? read.value.sessions[id]?.stated : undefined
-    })()
-    return stated?.state === 'working' && stated.since > since + ENGAGED_GRACE
+    return this.watched.engagedAfter(projectPath, id, since, working, sent)
   }
-
-  /** The conversations with a kept question that the program no longer has (`readCutOffs`). */
-  private readonly gone = new Set<string>()
 
   /** The Inbox lines of a project's record, read again; said where they changed. */
   private recount(projectPath: string): void {
-    const read = readPlaces(projectPath)
-    this.extras.set(projectPath, read.ok ? recordRows(read.value, projectPath, this.now()).filter((row) => !row.id.endsWith(':decision') || !this.gone.has(row.id.slice(0, -9))) : [])
-    this.changed()
+    this.watched.recount(projectPath)
   }
 
-  /**
-   * Keep the record's `working` mark with what a conversation is doing: set when it starts working,
-   * gone when its turn ends or it stops for the person. Nothing is said of "no state": that is also
-   * what a conversation cut off looks like, and the mark is what tells that apart (`recover`).
-   */
+  /** Keep the record's `working` mark with what a conversation is doing (the kit's `markWorking`). */
   private markWorking(projectPath: string, id: string | null, state: State | null, held = true, waking = 0): void {
-    if (!id || state === null) return
-    /* Only a conversation whose process this module holds can be cut off by this module stopping:
-       one running elsewhere runs on in its own process. */
-    /* Working, or its turn ended waiting on its own background work in that same process (protocol 2.110.0). */
-    const working = keepsCutOffMark({ held, working: state === 'working', waking: state === 'finished' ? waking : 0 })
-    /* A question seen is not news until it is asked again: moving on clears the mark (`saw`). */
-    const moved = state !== 'needs-you'
-    const written = markSession(projectPath, id, (entry) => {
-      let looked = moved && entry.looked !== undefined
-      if (looked) delete entry.looked
-      /* Working or finishing is a turn: kept (the kit's restart state), so that after a restart a conversation
-         that is waiting is known to have had one (`hadTurn`), and an empty one is not "needs you". */
-      if (moved && !entry.turned) {
-        entry.turned = true
-        looked = true
-      }
-      if (working) {
-        if (entry.working) return looked
-        entry.working = new Date(this.now()).toISOString()
-        return true
-      }
-      if (!entry.working) return looked
-      delete entry.working
-      return true
-    })
-    if (!written.ok) this.log(`opencode: ${written.error}`)
+    this.watched.markWorking(projectPath, id, state, held, waking)
   }
 
   /** The person has the conversation on screen: its "resumed after a restart" line has been seen, and goes. */
   private toldResumed(run: Run): void {
-    const id = run.settled
-    if (!id || run.looking.size === 0) return
-    if (!(this.extras.get(run.projectPath) ?? []).some((row) => row.id === `resumed:${id}`)) return
-    markSession(run.projectPath, id, (entry) => {
-      if (!entry.resumed || entry.resumed.told) return false
-      entry.resumed.told = true
-      return true
-    })
-    this.recount(run.projectPath)
+    this.watched.toldResumed(run)
   }
 
   /** Ask now, if something is to be asked about and the clock runs, and then keep the clock. */
   private kick(): void {
-    if (this.watchEvery === null || this.watchBusy || !this.due()) return
-    if (this.watchTimer) clearTimeout(this.watchTimer)
-    this.watchTimer = null
-    void this.watch().finally(() => this.keepWatching())
+    this.watched.kick()
   }
 
   /** Have the next asking due, if there is a view to ask about and none is due or under way. */
   private keepWatching(): void {
-    if (this.watchEvery === null || this.watchTimer || this.watchBusy || !this.due()) return
-    const wait = this.watchFailed === 0 ? this.watchEvery : Math.min(WATCH_MOST, this.watchEvery * 2 ** Math.min(this.watchFailed, 10))
-    this.watchTimer = setTimeout(() => {
-      this.watchTimer = null
-      void this.watch().finally(() => this.keepWatching())
-    }, wait)
-    this.watchTimer.unref?.()
+    this.watched.keepWatching()
+  }
+
+  /** Ask the program what the background sessions are doing, now (the kit's `watch`). */
+  watch(): Promise<void> {
+    return this.watched.watch()
   }
 
   /**
-   * Ask the program what each background session this module has a view of is
-   * doing (the program's list of processes — its processes by `--session` in `ps`, `active` in program.ts, which say no state), and make that the run's state — so
-   * that it is said, listed and noticed exactly as a session that reports is.
+   * What the kit's watch needs of this module. OpenCode's own notes on it:
    *
-   * (In the Claude module a view runs `claude attach`, which runs no hooks; OpenCode has no such
-   * view.) Its state is asked, on a clock, for as long as there is a view open, and the clock
-   * stops with the last one. One asking at a time. A failed asking changes
-   * nothing, waits longer before the next, and is logged once until one works.
-   * A session the program no longer lists has no state that still holds.
+   * - An OpenCode session started here is a child of this process (see `fresh` in program.ts), so a restart of the
+   *   module or of Kehikot ends it (`recover`). OpenCode has no background to wake it in unasked: `wake` opens it in
+   *   this module's own terminal with nobody watching.
+   * - Its list of processes is which process was started on each conversation (its processes by `--session` in
+   *   `ps`, `active` in program.ts), which says no state. In the Claude module a view runs `claude attach`, which
+   *   runs no hooks; OpenCode has no such view, so the views' part of the watch never applies.
+   * - `/clear` typed in a session starts a new conversation in the same job (the handle stays; the session id is
+   *   new — measured on 2.1.310): `moveTo` records it as the place's session, as `track` does for a session in a
+   *   terminal here.
+   * - OpenCode carries a conversation on under its own id (`headOf`).
    */
-  async watch(): Promise<void> {
-    if (this.watchBusy || (this.views().length === 0 && this.projects.size === 0)) return
-    this.watchBusy = true
-    try {
-      /* When it was asked, not when it answered: a line sent while the asking was under way is not taken by what it says. */
-      const asked = this.now()
-      const running = await this.running()
-      if (!running.known) {
-        if (this.watchFailed === 0) this.log(`opencode: could not ask what the background sessions are doing (${running.why === 'too-old' ? 'this copy cannot be asked which process holds a conversation' : 'the asking failed'}) — asking less often until it works`)
-        this.watchFailed += 1
-        return
-      }
-      if (this.watchFailed > 0) this.log('opencode: asking what the background sessions are doing works again')
-      this.watchFailed = 0
-      for (const run of this.views()) {
-        /* By its handle as well: after /clear the background session is the same job on a new conversation. */
-        const handle = run.joined!.handle
-        const listed = running.active.find((one) => one.kind === 'background' && (one.session === run.joined!.session || (handle !== null && one.handle === handle)))
-        if (listed && listed.session !== run.joined!.session) await this.movedOn(run, listed, running)
-        this.placed(run, listed ?? null, asked)
-        this.become(run, listed?.state ?? null)
-      }
-      /* Where each session this module runs in a terminal of its own is: by its process. */
-      for (const run of this.runs.values()) {
-        if (run.what !== 'session' || run.ended || run.joined) continue
-        const listed = running.active.find((one) => one.pid !== null && one.pid === run.pty.pid)
-        if (listed) this.placed(run, listed, asked)
-      }
-      await this.see(running)
-      /* Every watched project on the same clock: each one asked on its own would be held back by the one before it. */
-      if (this.projects.size > 0 && this.now() - this.cutAt >= CUTOFF_EVERY) {
-        this.cutAt = this.now()
-        for (const projectPath of this.projects) await this.readCutOffs(projectPath, true).catch(() => {})
-      }
-    } finally {
-      this.watchBusy = false
+  private watchPort(): WatchPort<Run, Places> {
+    return {
+      every: this.watchEvery,
+      setting: RESUME_SETTING,
+      now: () => this.now(),
+      log: (line) => this.log(`opencode: ${line}`),
+      schedule: (run, ms) => {
+        const timer = setTimeout(run, ms)
+        timer.unref?.()
+        return () => clearTimeout(timer)
+      },
+      runs: () => this.runs.values(),
+      find: (id) => this.find(id),
+      followed: () => this.followers.size,
+      say: (stated) => {
+        for (const follower of this.followers) follower.state(stated)
+      },
+      changed: () => this.changed(),
+      noticeOf: (one) => this.noticeOf(one),
+      placed: (run, listed, at) => this.placed(run, listed, at),
+      become: (run, state) => this.become(run, state),
+      entered: (projectPath, id, state) => this.entered(projectPath, id, state),
+      statedOf: (id) => this.stated.get(id),
+      moveTo: (run, session, running) => this.moveTo(run, session, running),
+      wake: (projectPath, id, at) => this.start(projectPath, id, { what: 'session', projectPath, projectId: projectIdAt(projectPath), place: placeOf(at), session: id, unwatched: true, cols: 120, rows: 40 }),
+      located: () => this.program.find().file,
+      running: (file) => this.running(file),
+      settled: (projectPath, id) => this.program.settled(projectPath, id, 0),
+      heads: async (projectPath, ids, live) => {
+        const held = new Map((await this.program.sessions(projectPath, ids)).map((one) => [one.id, one]))
+        return new Map(ids.map((id) => [id, headOf(id, held, live)]))
+      },
+      read: (projectPath) => readPlaces(projectPath),
+      mark: (projectPath, id, edit) => markSession(projectPath, id, edit),
+      markAll: (projectPath, edits) => markSessions(projectPath, edits),
+      resumes: (projectPath) => readSettings(projectPath).resumeCutOff,
+      entryOf: (places, id) => placeEntryFor(places, id),
+      idsOf: (places) => recordedIds(places),
+      rows: (places, projectPath, now) => recordRows(places, projectPath, now),
+      transcript: (projectPath, id) => recordFile(projectPath, id),
+      stat: (file) => stat(file),
+      tail: (file) => tailOfFile(file, CUTOFF_TAIL),
+      cutOffs: (tail) => cutOffs(tail),
+      lastPrompt: (tail) => lastPrompt(tail),
+      midTurn: (tail) => midTurn(tail),
     }
-  }
-
-  /**
-   * The background sessions of every watched project's places that no run here is a view of, from
-   * what the program says is running and each project's `places.json` — and nothing else. A place's
-   * session is followed to where its conversation is now (`headOf`), since OpenCode carries a
-   * conversation on under a new id. A session listed under several places is said once, under the
-   * place whose `current` it is, else the first place that lists it. A change of state is said to
-   * every follower, and a turn that ended or stopped for the person is noticed as a view's is; one
-   * first seen in a state is listed and not noticed, since when it got there is not known.
-   */
-  private async see(running: Extract<Running, { known: true }>): Promise<void> {
-    const background = new Map(running.active.filter((one) => one.kind === 'background').map((one) => [one.session, one]))
-    const mine = new Set<string>()
-    for (const run of this.runs.values()) {
-      if (run.what !== 'session' || run.ended) continue
-      mine.add(run.id)
-      if (run.settled) mine.add(run.settled)
-      if (run.joined) mine.add(run.joined.session)
-    }
-    const next = new Map<string, Unviewed>()
-    if (background.size > 0) {
-      for (const projectPath of this.projects) {
-        const read = readPlaces(projectPath)
-        if (!read.ok) continue
-        const places = read.value
-        const entries = Object.entries(places.places).sort(([a], [b]) => a.localeCompare(b))
-        if (entries.length === 0) continue
-        const heads = await this.headsOf(projectPath, places, running)
-        /* The place whose current session it is first, then every other place that lists it. */
-        const claims: [PlaceEntry, string][] = [
-          ...entries.flatMap(([, entry]) => (entry.current ? [[entry, entry.current] as [PlaceEntry, string]] : [])),
-          ...entries.flatMap(([, entry]) => entry.sessions.map((id) => [entry, id] as [PlaceEntry, string])),
-        ]
-        for (const [entry, id] of claims) {
-          const head = heads.get(id) ?? id
-          const listed = background.get(head)
-          if (!listed || mine.has(head) || next.has(head)) continue
-          const was = this.unviewed.get(head)
-          /* One that waits with no process behind it holds no question any more. */
-          const state = listed.state === 'needs-you' && listed.pid === null ? null : (listed.state ?? null)
-          next.set(head, {
-            session: head,
-            projectPath,
-            at: placeOf(entry),
-            label: listed.name || places.sessions[head]?.label || places.sessions[id]?.label || '',
-            state,
-            since: state === null ? (was && was.state === null ? was.since : this.now()) : this.entered(projectPath, head, state),
-            /* Had a turn as the record keeps it (the kit's restart state), or is called something: something was said in it. */
-            turned: Boolean(places.sessions[head]?.turned || places.sessions[head]?.label || places.sessions[id]?.label),
-            ...(state === 'needs-you' && places.sessions[head]?.looked ? { seen: true } : {}),
-          })
-        }
-      }
-    }
-    const before = new Map(this.unviewed)
-    const gone = [...before.values()].filter((one) => !next.has(one.session))
-    const moved = [...next.values()].filter((one) => (before.has(one.session) ? before.get(one.session)!.state !== one.state : one.state !== null))
-    this.unviewed.clear()
-    for (const [id, one] of next) this.unviewed.set(id, one)
-    for (const one of gone) if (!mine.has(one.session)) this.announce({ session: one.session, state: null, since: this.now() })
-    for (const one of moved) {
-      this.markWorking(one.projectPath, one.session, one.state, false)
-      this.announce({ session: one.session, state: one.state, since: one.since })
-      if (before.has(one.session)) this.noticeOf(one)
-    }
-    /* Said only where the list differs from what a follower was last handed (`changed`). */
-    this.changed()
-  }
-
-  /**
-   * Where each session `places` names is now (`headOf`): asked of the program's records once, and
-   * kept until the record or what is running changes — a conversation is carried on only by a
-   * process starting on it, which changes what is running.
-   */
-  private async headsOf(projectPath: string, places: Places, running: Extract<Running, { known: true }>): Promise<Map<string, string>> {
-    const ids = recordedIds(places)
-    const live = new Set<string>(running.active.map((one) => one.session))
-    for (const run of this.runs.values()) if (run.settled) live.add(run.settled)
-    const stamp = JSON.stringify([ids, [...live].sort()])
-    const kept = this.heads.get(projectPath)
-    if (kept?.stamp === stamp) return kept.heads
-    const held = new Map((await this.program.sessions(projectPath, ids)).map((one) => [one.id, one]))
-    const heads = new Map(ids.map((id) => [id, headOf(id, held, live)]))
-    this.heads.set(projectPath, { stamp, heads })
-    return heads
-  }
-
-  /** Say a session's state to every page following: one this module has no run for. */
-  private announce(stated: Stated): void {
-    for (const follower of this.followers) follower.state(stated)
   }
 
   /** A background session nobody has a view of came to need the person, or finished its turn: noticed once. */
@@ -1773,18 +1358,6 @@ export class Runs {
     run.statusTaken = taken
     if (status === 'idle') run.idleAt = Math.max(run.idleAt, at)
     if (this.readiness(run) !== before) void this.meter(run)
-  }
-
-  /**
-   * A background session this run is a view of is on another conversation now: `/clear` typed in
-   * it starts a new one in the same job (the handle stays; the session id is new — measured on
-   * 2.1.310). Recorded as the place's session, as `track` does for a session in a terminal here;
-   * the conversation it left stays listed, and can be opened again.
-   */
-  private async movedOn(run: Run, listed: Active, running?: Running): Promise<void> {
-    if (!(await this.program.settled(run.projectPath, listed.session, 0))) return
-    if (run.joined) run.joined = { ...listed, handle: listed.handle ?? run.joined.handle }
-    await this.moveTo(run, listed.session, running)
   }
 
   /** A session's context, from what its plugin reported and the cost its record holds. Null when neither says anything. */
@@ -2409,7 +1982,7 @@ export class Runs {
 
   /** The projects this server has been told of (by a page, an open or a report), resolved. */
   knownProjects(): string[] {
-    return [...this.projects]
+    return this.watched.knownProjects()
   }
 
   /** Remember where a token was given out. */
