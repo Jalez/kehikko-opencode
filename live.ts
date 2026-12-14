@@ -2713,9 +2713,11 @@ export class Runs {
    * three sides — the run's process (`track`), its background job (`movedOn`) and its own
    * `SessionStart` hook (`context`) — and done once.
    */
-  private async moveTo(run: Run, now: string, running?: Running): Promise<void> {
-    if (run.ended || now === run.settled || !this.program.isId(now)) return
-    if (!(await this.program.settled(run.projectPath, now, 0))) return
+  private async moveTo(run: Run, said: string, running?: Running): Promise<void> {
+    if (run.ended || said === run.settled || !this.program.isId(said)) return
+    /* What it settles as: a sub-agent's thread (a hook run inside it, a lock its process holds) is the conversation that spawned it. */
+    const now = await this.program.settled(run.projectPath, said, 0)
+    if (!now) return
     if (run.ended || now === run.settled) return
     const was = run.settled ?? run.id
     const continued = (await this.head(run.projectPath, was, running)) === now
