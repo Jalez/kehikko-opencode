@@ -3003,11 +3003,17 @@ export class Runs {
    * passes `changed`, which offers each live session's token; what the host would be answered (`factsDigest`) decides
    * whether anything moved. At most once a second per session.
    */
-  private readonly facts = new FactsPush({
-    /* Only to the host that started this module: with none (a test, a server run by hand) nobody is told. */
-    tell: (token) => (this.host() === null ? Promise.resolve(false) : askHost('content.changed', { topic: 'facts', token }, { module: ID }).then((asked) => asked.ok, () => false)),
-    digest: (token) => this.factsDigest(token),
-  })
+  private factsPush: FactsPush | null = null
+  /* Made at first use, once the options are there (`host()` reads them). */
+  private get facts(): FactsPush {
+    return (this.factsPush ??= new FactsPush({
+      /* Only to the host that started this module: with none (a test, a server run by hand) nobody is told. */
+      tell: (token) => (this.host() === null ? Promise.resolve(false) : askHost('content.changed', { topic: 'facts', token }, { module: ID }).then((asked) => asked.ok, () => false)),
+      digest: (token) => this.factsDigest(token),
+      /* A host that started again is told every live session at once, not at their next move (the host's news feed). */
+      ...(this.host() === null ? {} : { host: { module: ID, live: () => this.liveTokens() } }),
+    }))
+  }
   /** What was last offered of each conversation no run here holds: it is told again only when that changes. */
   private readonly factsOffered = new Map<string, string>()
 
@@ -3020,10 +3026,20 @@ export class Runs {
     return JSON.stringify([run.at ?? null, working, run.cwd ?? null])
   }
 
+  /** The tokens of every live session: the runs here, and the conversations seen running elsewhere, by the places record. */
+  private *liveTokens(): Iterable<string> {
+    for (const run of this.runs.values()) if (run.what === 'session' && run.token && !run.ended) yield run.token
+    for (const one of this.unviewed.values()) {
+      const read = readPlaces(one.projectPath)
+      const token = read.ok && Object.hasOwn(read.value.sessions, one.session) ? read.value.sessions[one.session]!.token : undefined
+      if (token) yield token
+    }
+  }
+
   /** Offer every live session's move to the host: the runs here by their token, and the conversations seen elsewhere when theirs changed. */
   private offerMoves(): void {
     /* `changed` may run while the fields are still being set. */
-    if (!this.facts) return
+    if (!this.options) return
     for (const run of this.runs.values()) if (run.what === 'session' && run.token && !run.ended) this.facts.moved(run.token)
     for (const one of this.unviewed.values()) {
       const said = JSON.stringify([one.at, one.state])
