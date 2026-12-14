@@ -2,7 +2,7 @@ import { afterEach, describe, expect, mock, test } from 'bun:test'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { footerItemsSchema as footersSchema, headerItemsSchema } from 'kehikot-module-protocol'
 import { resetServerStanding } from 'kehikot-module-protocol/client'
-import { useEffect, useRef } from 'react'
+import { Profiler, useEffect, useRef } from 'react'
 
 import type { Listing, Row } from '../doors.ts'
 import { contextOf, emptyGauge, readUsage, usageOf } from '../meter.ts'
@@ -274,6 +274,54 @@ describe('the kehikko by its key', () => {
     expect(s.asked).toEqual([])
     expect(container.textContent).toContain('places.json is not readable JSON.')
   })
+  test('Try again says it is trying, asks afresh rather than waiting on the asking that failed, and shows what comes back', async () => {
+    const s = server({ [keyed().key]: [row('a')] })
+    let asks = 0
+    let letGo!: () => void
+    s.api.rekey = async () => {
+      asks += 1
+      /* The first asking is refused, in the host's words; the second waits until it is let go. */
+      if (asks === 1) throw new Error('The host refused: Kehikot is not answering.')
+      await new Promise<void>((done) => (letGo = done))
+    }
+    const { container, getByText } = render(<Sessions theme="dark" at={keyed()} api={s.api} />)
+    await flush()
+    expect(container.textContent).toContain('The host refused: Kehikot is not answering.')
+    expect(container.textContent).not.toContain('Trying…')
+
+    fireEvent.click(getByText('Try again'))
+    await flush()
+    /* Seen at once, with what was refused still beside it, and asked again: not the failed promise reused. */
+    expect(container.textContent).toContain('Trying…')
+    expect(container.textContent).toContain('The host refused: Kehikot is not answering.')
+    expect(asks).toBe(2)
+    expect(s.asked).toEqual([])
+
+    await act(async () => letGo())
+    await flush()
+    expect(container.textContent).not.toContain('Trying…')
+    expect(container.textContent).not.toContain('The host refused')
+    expect(shown(container)).toEqual(['whole@key:4072c9e5:a'])
+  })
+
+  test('Try again on a list refused after its bringing across went through does not ask for that again', async () => {
+    const s = server({ [keyed().key]: [row('a')] })
+    let reads = 0
+    const place = s.api.place
+    s.api.place = async (...args) => {
+      reads += 1
+      if (reads === 1) throw new Error('could not be read')
+      return place(...args)
+    }
+    const { container, getByText } = render(<Sessions theme="dark" at={keyed()} api={s.api} />)
+    await flush()
+    expect(container.textContent).toContain('could not be read')
+    fireEvent.click(getByText('Try again'))
+    await flush()
+    expect(s.order.filter((one) => one.startsWith('rekey ')).length).toBe(1)
+    expect(shown(container)).toEqual(['whole@key:4072c9e5:a'])
+  })
+
 })
 
 describe('a session from another computer', () => {
@@ -667,6 +715,37 @@ describe('what the session on screen is doing', () => {
     act(() => s.feeds[0]!.heard.state({ session: 'b', state: 'finished', since: Date.now() }))
     expect(labels()).toEqual([['one', 'This kehikko’s conversation', 'idle'], ['two', 'Other conversations here', 'finished']])
   })
+  test('news of the project’s other conversations draws nothing here, however many there are', async () => {
+    /* A project with hundreds of spaces: nearly everything the feed says is about conversations of other places. */
+    const s = told({ [KEY()]: [row('a', { label: 'one', running: true })] })
+    s.state.own = 'a'
+    s.state.others = Array.from({ length: 400 }, (_, n) => row(`o${n}`, { label: `other ${n}`, running: true }))
+    let commits = 0
+    render(
+      <Profiler id="sessions" onRender={() => void (commits += 1)}>
+        <Sessions theme="dark" at={at()} api={s.api} hosted={s.hosted} />
+      </Profiler>,
+    )
+    await flush()
+    const before = commits
+    for (let n = 0; n < 50; n++) {
+      act(() => s.feeds[0]!.heard.state({ session: `o${n}`, state: n % 2 ? 'working' : 'needs-you', since: Date.now() }))
+      act(() => (s.feeds[0]!.heard as { context?(said: { session: string; context: null }): void }).context?.({ session: `o${n}`, context: null }))
+    }
+    expect(commits - before).toBe(0)
+    /* The same activity list said again draws nothing; this place's own news still does. */
+    const items = [{ id: 'x', label: 'x', state: 'working' }] as unknown as ActivityRow[]
+    act(() => s.feeds[0]!.heard.activity?.(items))
+    /* React may render once more to find an equal state equal (its bail-out); from then on, nothing. */
+    act(() => s.feeds[0]!.heard.activity?.(structuredClone(items)))
+    const after = commits
+    for (let n = 0; n < 20; n++) act(() => s.feeds[0]!.heard.activity?.(structuredClone(items)))
+    expect(commits).toBe(after)
+    act(() => s.feeds[0]!.heard.state({ session: 'a', state: 'working', since: Date.now() }))
+    expect(commits).toBeGreaterThan(after)
+    expect(lastHeader(s)[0]!.options![0]!.detail).toBe('working')
+  })
+
 })
 
 describe('a notice for a person who is not looking', () => {
