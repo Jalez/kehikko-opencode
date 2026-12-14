@@ -6,7 +6,7 @@ import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 
-import { personEnv } from 'kehikot-module-protocol/serve'
+import { askedHosts, LAUNCH_SECRET_ENV, launchKeyOf, personEnv } from 'kehikot-module-protocol/serve'
 
 /**
  * The program this module opens, and everything that is specific to it.
@@ -755,6 +755,11 @@ const NESTED = [
 function environment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = personEnv(env)
   for (const name of NESTED) delete out[name]
+  /* The launch key, for the session's hook scripts and env-var door configs: the one this module was started
+     with, else the host's (`launchKeyOf`, as `launchKey` in doorConfig.ts), so a session started before the host
+     asks for it still carries it once it does. None from a host that keeps none. */
+  const key = launchKeyOf(askedHosts(env)[0], env)
+  if (key) out[LAUNCH_SECRET_ENV] = key
   return out
 }
 
