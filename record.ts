@@ -465,6 +465,8 @@ export function homeOf(places: Places, id: string): string | null {
   if (said && Object.hasOwn(places.places, said)) return said
   /* A person took it off its place: it belongs nowhere, whatever an older listing still says. */
   if (entry?.detached) return null
+  /* A task started with no place is listed, never filed: its listing is not read as its home (Jalez/kehikko#827). */
+  if (isPlaceless(places, id)) return null
   /* The places that list it, from the record's index (`listedAt`): never a scan of every place for every conversation. */
   const listing = listedAt(places, id)
   if (listing.length === 1) return listing[0]!
@@ -485,10 +487,24 @@ export function placeAt(places: Places | null | undefined, key: string): (Omit<P
   return { ...place, kehikko: besideOf(entry?.kehikko) }
 }
 
-/** A place's own conversation: the one it says, or — in a file from before `own` — its last open. */
+/**
+ * A place's own conversation: the one it says, or — in a file from before `own` — its last open. Never a task that
+ * was started with no place and is only listed here (no `home` written, Jalez/kehikko#827).
+ */
 export function ownOf(places: Places, key: string): string | null {
   const entry = Object.hasOwn(places.places, key) ? places.places[key] : undefined
-  return entry?.own ?? entry?.current ?? null
+  if (entry?.own) return entry.own
+  return entry?.current && !isPlaceless(places, entry.current) ? entry.current : null
+}
+
+/**
+ * A task Kehikot started with no place (Jalez/kehikko#827): recorded as a task, with no home and not disconnected.
+ * It is listed where it was opened and belongs nowhere until a person says (`assign`). A task started at a place
+ * is born with its home, so only one started with none reads so.
+ */
+export function isPlaceless(places: Places, id: string): boolean {
+  const entry = Object.hasOwn(places.sessions, id) ? places.sessions[id] : undefined
+  return Boolean(entry?.task && !entry.home && !entry.detached)
 }
 
 /** The conversation a token was given to, and where it belongs. Null for a token the record does not hold. */
