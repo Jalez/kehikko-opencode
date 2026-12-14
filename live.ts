@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Duplex } from 'node:stream'
 
-import { WAITING, placeName as kitPlaceName, saidName } from './names.ts'
+import { WAITING, saidName } from './names.ts'
 import { CLOSED_ORPHANED, ORPHANED, type Top } from 'kehikot-agent-kit/serve/top'
 import { inFolders, resumeFolder, startFolder } from 'kehikot-agent-kit/serve/folder'
 import { liveState } from 'kehikot-agent-kit/serve/live'
@@ -21,12 +21,12 @@ import { RESUME_WINDOW_MS, cutOffByRestart, keepsCutOffMark, restartOf, resumeLi
 import type { RunSockets } from 'kehikot-module-protocol/run'
 import { workFactsOf, askHost, messageDelivery, mintTicket, pasted, sameTicket, watchKnownProjects, type DeliverySession, type KnownProjects, type KnownProjectsOptions, startingHost } from 'kehikot-module-protocol/serve'
 import type { DeliveryState, MessageReadResult, RecordedPlaceResult, SessionFacts } from 'kehikot-module-protocol'
-import { DECISION_EVENT, wakeMessages, RESEARCH_COMPLETE_EVENT, STALLED_EVENT, TURN_EVENTS, TURN_KINDS, TURN_REMINDER, toldReply, turnEnd, turnQuestion, turnReminder, type ActivityQuestion, type TurnEnd, type TurnKind, type TurnReminder } from 'kehikot-module-protocol'
+import { DECISION_EVENT, wakeMessages, RESEARCH_COMPLETE_EVENT, STALLED_EVENT, TURN_EVENTS, TURN_KINDS, TURN_REMINDER, toldReply, turnEnd, turnQuestion, turnReminder, type TurnEnd, type TurnKind, type TurnReminder } from 'kehikot-module-protocol'
 
 import { emptyPrompt, promptAfter, typedByPerson, type Prompt } from 'kehikot-agent-kit/page/input'
 import { Gauges, contextOf, type Context, type Reported } from './meter.ts'
-import { isKehikkoKey, kehikkoOf, placeKey, readPlaceKey, sortedParts, spaceOf, type Kehikko } from './place.ts'
-import { readSpace, type SpaceStep } from './spaces.ts'
+import { placeKey, readPlaceKey } from './place.ts'
+import { type SpaceStep } from './spaces.ts'
 import { PERSON_FRAME, cutOffs, cutOffWords, lastPrompt, midTurn, type CutOff } from './cutoff.ts'
 import { LABEL_CHARS, PROGRAM, WORDS, headOf, home, learnSession, learnedSession, recordFile, type Able, type Active, type ActiveStatus, type Program, type Running, type State } from './program.ts'
 import { PLACE_TOKEN, recordedFolder, assign, attach, born, currentAt, listedAt, readsOnly, startedForSpace, byToken, follow, homeOf, isDetached, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readSettings, recordedIds, sighted, stayDetached, passToken, tokenFor, type KeptDecision, type NamedPlace, type PlaceEntry, type Places, type SessionEntry } from './record.ts'
@@ -48,6 +48,16 @@ import { stepRecorder } from './stepRecord.ts'
 import { betweenTools } from 'kehikot-agent-kit/serve/between-tools'
 import type { TurnRecorder } from 'kehikot-agent-kit/record/turns'
 import type { AgentTaskStopResult, TaskStep } from 'kehikot-module-protocol'
+import { fenced, sayable } from 'kehikot-agent-kit/run/fence'
+export { type Fenced, fenced, sayable } from 'kehikot-agent-kit/run/fence'
+import { size, readPlace, placeOf } from 'kehikot-agent-kit/run/place'
+export { placeName, readPlace, placeOf } from 'kehikot-agent-kit/run/place'
+import { type RecordedPlace, type Refusal, movedWord, runHome, elsewhereOf, sameProject as kitSameProject } from 'kehikot-agent-kit/run/project'
+export { type RecordedPlace, type Refusal, movedWord, runHome, type Elsewhere, elsewhereOf } from 'kehikot-agent-kit/run/project'
+import { type ActivityRow, ACTIVITY_ITEMS, ACTIVITY_LABEL, ACTIVITY_DETAIL, ACTIVITY_STATE, ACTIVITY_ORDER, clip, endOf, needsYou } from 'kehikot-agent-kit/run/rows'
+export { type ActivityRow, endOf, needsYou } from 'kehikot-agent-kit/run/rows'
+import { type Pty, type Spawn, type Screen, type Viewer, kill, type Connection, type Held } from 'kehikot-agent-kit/run/pty'
+export { type Pty, type Spawn, type Screen, type Viewer, type Connection, type Held } from 'kehikot-agent-kit/run/pty'
 
 /**
  * The sessions that are running, and the socket a page watches one through.
@@ -378,17 +388,6 @@ const RESUMED_FOR = 24 * 60 * 60_000
 export const ENGAGED_GRACE = 30_000
 
 /**
- * What a session is called in OpenCode's own lists, from where it belongs: the agent kit's (`placeName`), the
- * same in every agent module — the project's folder, each step of its space by name, the kehikko.
- */
-export function placeName(projectPath: string, place: NamedPlace | null): string {
-  if (!place) return kitPlaceName(projectPath, null)
-  /* Each step by the name the host said; a host before spaces said only its one part's heading. */
-  const space = (place.space ?? spaceOf(place).map((id): { id: string; name?: string } => ({ id }))).map((step, at) => (step.name || at !== 1 || place.parts.length !== 1 || !place.partNames?.[0] ? step : { ...step, name: place.partNames[0] }))
-  return kitPlaceName(projectPath, { space, ...(place.kehikkoName ? { kehikkoName: place.kehikkoName } : {}) })
-}
-
-/**
  * Why a socket was closed, as a number the page can act on. The sentence
  * beside it is for a person; the number is what decides what is drawn.
  */
@@ -413,33 +412,6 @@ export const CLOSED = {
 /* ------------------------------------------------------------------------ *
  * The fence, as pure functions (see kehikko-terminal/shell.ts for the essays)
  * ------------------------------------------------------------------------ */
-
-export interface Fenced {
-  ok: boolean
-  why: string
-}
-
-/** Is this handshake from this module's own page? `Origin` and `Host`, both, against the port actually bound. */
-export function fenced(headers: { origin?: string; host?: string }, port: number): Fenced {
-  const allowed = new Set([`http://127.0.0.1:${port}`, `http://localhost:${port}`])
-  const origin = headers.origin
-  if (!origin) return { ok: false, why: 'That handshake carried no Origin. Every browser sends one, so this did not come from a page.' }
-  if (!allowed.has(origin)) return { ok: false, why: `${origin} is not this module's own page, and only its own page may open a session.` }
-  const host = headers.host
-  if (!host || !allowed.has(`http://${host}`)) {
-    return { ok: false, why: `That request asked for host ${host ?? '(none)'}, which is not this module's address.` }
-  }
-  return { ok: true, why: '' }
-}
-
-/** A close reason short enough that closing does not throw: the protocol caps one at 123 BYTES. */
-export function sayable(reason: string, limit = 123): string {
-  const bytes = Buffer.from(reason, 'utf8')
-  if (bytes.length <= limit) return reason
-  let cut = limit
-  while (cut > 0 && ((bytes[cut] ?? 0) & 0xc0) === 0x80) cut -= 1
-  return Buffer.from(bytes.subarray(0, cut)).toString('utf8')
-}
 
 /** The first frame a page sends, before anything is started. */
 export type Opening =
@@ -489,55 +461,6 @@ export type Opening =
       rows: number
     }
 
-const size = (raw: unknown, least: number, most: number, otherwise: number) => {
-  const n = Number(raw)
-  return Number.isFinite(n) && n > 0 ? Math.min(most, Math.max(least, Math.trunc(n))) : otherwise
-}
-
-const SLUG = /^[a-z0-9-]{1,80}$/
-
-/**
- * Which kehikko, off the wire: `{ key }`, `{ id }`, or — as pages older than
- * the key sent it — a bare number, which is an id. `undefined` for anything
- * else. Told apart by the field it came in and never by how it looks: a key
- * may be all digits, and a string is never read as a number here.
- */
-function readKehikko(raw: unknown): Kehikko | null | undefined {
-  if (raw === null || raw === undefined) return null
-  if (typeof raw === 'number') return Number.isSafeInteger(raw) ? { id: raw } : undefined
-  if (typeof raw !== 'object') return undefined
-  const said = raw as { key?: unknown; id?: unknown }
-  if (said.key !== undefined) return isKehikkoKey(said.key) && said.id === undefined ? { key: said.key } : undefined
-  return typeof said.id === 'number' && Number.isSafeInteger(said.id) ? { id: said.id } : undefined
-}
-
-/** A place off the wire, or null. Ids and the kehikko's key are checked; the names — the kehikko's, the parts' — are labels and only bounded. */
-export function readPlace(raw: unknown): NamedPlace | null {
-  if (typeof raw !== 'object' || raw === null) return null
-  const said = raw as { epic?: unknown; parts?: unknown; kehikko?: unknown; kehikkoName?: unknown; kehikkoId?: unknown; partNames?: unknown; space?: unknown }
-  const epic = said.epic ?? null
-  if (epic !== null && (typeof epic !== 'string' || !SLUG.test(epic))) return null
-  const parts = said.parts ?? []
-  if (!Array.isArray(parts) || parts.length > 200 || parts.some((one) => typeof one !== 'string' || !SLUG.test(one))) return null
-  const kehikko = readKehikko(said.kehikko)
-  if (kehikko === undefined) return null
-  const ids = sortedParts(parts as string[])
-  /* Names for the parts, by id: labels like the kehikko's, bounded and never compared. Given in
-     any order and for any subset; what comes out is in the order of `parts`. */
-  const names = typeof said.partNames === 'object' && said.partNames !== null && !Array.isArray(said.partNames) ? (said.partNames as Record<string, unknown>) : null
-  const partNames = names ? ids.map((id) => (Object.hasOwn(names, id) && typeof names[id] === 'string' ? (names[id] as string).slice(0, 120) : '')) : undefined
-  return {
-    epic,
-    parts: ids,
-    kehikko,
-    kehikkoName: typeof said.kehikkoName === 'string' ? said.kehikkoName.slice(0, 120) : undefined,
-    ...(partNames?.some(Boolean) ? { partNames } : {}),
-    ...(readSpace(said.space) ? { space: readSpace(said.space) } : {}),
-    /* The host's row number, carried only to be written beside a key as a note. */
-    ...(kehikko && 'key' in kehikko && typeof said.kehikkoId === 'number' && Number.isSafeInteger(said.kehikkoId) ? { kehikkoId: said.kehikkoId } : {}),
-  }
-}
-
 /**
  * Read the opening frame, refusing anything that is not one. A string is the
  * sentence to close the socket with. The ticket is compared first, whole and
@@ -572,38 +495,6 @@ export function opening(raw: unknown, ticket: string = TICKET): Opening | string
 /* ------------------------------------------------------------------------ *
  * The runs
  * ------------------------------------------------------------------------ */
-
-/** The least of a pty this file uses, so a test can stand one in. */
-export interface Pty {
-  pid: number
-  write(data: string): void
-  resize(cols: number, rows: number): void
-  kill(): void
-  onData(heard: (chunk: string) => void): unknown
-  onExit(heard: (exit: { exitCode: number }) => void): unknown
-}
-
-export type Spawn = (
-  file: string,
-  args: string[],
-  options: { cwd: string; cols: number; rows: number; env: NodeJS.ProcessEnv },
-) => Pty | Promise<Pty>
-
-/** The second emulator: fed what the pty says, asked for the screen when a viewer arrives. */
-export interface Screen {
-  write(data: string, done?: () => void): void
-  resize(cols: number, rows: number): void
-  /** The screen and its scrollback, as bytes a fresh emulator can be written. */
-  serialize(): string
-  dispose(): void
-}
-
-/** One socket watching a run. `output` is the program's bytes; `say` is this module's own word. */
-export interface Viewer {
-  output(data: string): void
-  say(message: Record<string, unknown>): void
-  close(code: number, reason: string): void
-}
 
 export interface Run {
   what: 'session' | 'install'
@@ -791,21 +682,6 @@ export interface Run {
   holding?: string[] | null
 }
 
-/** A conversation's place, as this module's record says it: what `/api/kehikot/place` answers. */
-export interface RecordedPlace {
-  conversation: string
-  epic: string | null
-  parts: string[]
-  /** The kehikko's key; null for a place with none, or filed under an older host's row number. */
-  kehikko: string | null
-  /** The whole space path by ids, root first (`[]` is Root): at every depth, never cut to its depth-2 ancestor (the kit's `placeAnswer`). */
-  space: string[]
-  /** The step it was started for (protocol 2.124.0): a hint the host checks against its own record of the start. Absent for none. */
-  step?: TaskStep
-}
-
-export type Refusal = { code: number; why: string; elsewhere?: Elsewhere }
-
 /** The id in `<projectPath>/.kehikot/project.json`, read with the protocol's `readProjectFile`, or null. Never throws. */
 export function projectIdAt(projectPath: string): string | null {
   const file = projectFile(projectPath)
@@ -817,62 +693,9 @@ export function projectIdAt(projectPath: string): string | null {
   }
 }
 
-/**
- * Whether a run belongs to the project at `root` (resolved), asked by `id` when the asker knows it.
- *
- * ## A project whose folder is renamed while a session runs
- *
- * The host gives every project a permanent id (protocol 2.1.0) and, after a rename, sends the new
- * folder with the same id. The process keeps running — macOS keeps its working directory through the
- * rename — so the run is still this project's, at a new path. The path alone cannot say so, and a
- * path alone can also be wrong the other way: another project put where an old one was. So:
- *
- *   - both ids known: the ids decide, and nothing else;
- *   - the same folder, with an id missing on one side: the same project, as before ids;
- *   - otherwise only when the run's folder is gone AND the asked folder's `.kehikot/project.json`
- *     names the run's id — the case of an asker that sent no id (an agent through the MCP door, an
- *     older host).
- *
- * Never by string equality alone when both sides have an id.
- */
-export function sameProject(
-  run: { projectPath: string; projectId: string | null },
-  root: string,
-  id: string | null = null,
-  idAt: (projectPath: string) => string | null = projectIdAt,
-  there: (path: string) => boolean = existsSync,
-): boolean {
-  if (id && run.projectId) return id === run.projectId
-  if (run.projectPath === root) return true
-  if (!run.projectId) return false
-  if (there(run.projectPath)) return false
-  return idAt(root) === run.projectId
-}
-
-/** The sentence for a session whose project's folder was renamed under it: the run's word to its viewers. */
-export function movedWord(run: Pick<Run, 'cwd' | 'projectPath' | 'folder'>): { moved: string | null; cwd: string } {
-  return { moved: run.cwd && run.cwd !== runHome(run) ? run.projectPath : null, cwd: run.cwd }
-}
-
-/** Where a run belongs: the folder it was started in (a task's worktree), else its project's. */
-export const runHome = (run: Pick<Run, 'projectPath' | 'folder'>): string => run.folder ?? run.projectPath
-
-/**
- * Where a session is running that this module did not start, as a page is
- * told it: what the program said, and nothing read off a process table.
- */
-export interface Elsewhere {
-  kind: Active['kind']
-  /** The program's own word for the kind. */
-  called: string
-  pid: number | null
-  cwd: string
-  /** Since when, in milliseconds, or null when the program did not say. */
-  since: number | null
-  name: string
-}
-
-export const elsewhereOf = (one: Active): Elsewhere => ({ kind: one.kind, called: one.called, pid: one.pid, cwd: one.cwd, since: one.startedAt, name: one.name })
+/** Whether a run belongs to the project at `root` (the kit's `sameProject`, which says how): the project's id and whether its folder is there, read off this disk. */
+export const sameProject = (run: { projectPath: string; projectId: string | null }, root: string, id: string | null = null, idAt: (projectPath: string) => string | null = projectIdAt, there: (path: string) => boolean = existsSync): boolean =>
+  kitSameProject(run, root, id, idAt, there)
 
 /**
  * The line put on a terminal's first row when a session was resumed without
@@ -942,45 +765,6 @@ export function rememberPlaced(token: string, projectPath: string): void {
   placedKeys.set(token, projectPath)
   while (placedKeys.size > 500) placedKeys.delete(placedKeys.keys().next().value!)
 }
-
-export interface ActivityRow {
-  id: string
-  state: 'working' | 'attention' | 'done'
-  label: string
-  place?: { epic?: string; parts?: string[]; kehikko?: string; space?: string[] }
-  since: number
-  detail: string
-  /** How pressing it is (protocol 1.7.0): absent is `normal`. */
-  priority?: 'urgent' | 'normal' | 'low'
-  /**
-   * The Inbox event this item is (protocol 2.31.0, research.ts): `research-complete` for a finished
-   * turn or subagent that was research. One of the manifest's `events`; absent for none.
-   */
-  event?: string
-  /** A question the agent asked (protocol 2.55.0): a decision. Answered in the session (2.120.0); the Inbox notifies. */
-  question?: ActivityQuestion
-  /** The session the row is about (protocol 2.120.0): one row per conversation in the Inbox, and where Go to it lands. */
-  session?: string
-  /** Rows that wait alike are one group (`WAITING`). */
-  group?: string
-  /**
-   * The folder of the project the session runs in (protocol 1.8.0). A session keeps running
-   * when the person switches project, and the page framed now is the one that reports it; a
-   * host that files by project puts it under its own, and the protocol's client sends a host
-   * that does not only the open project's rows, without it.
-   */
-  project: string
-}
-
-/** The protocol's limits (`LIMITS.ACTIVITY_*`), spelled here because the server does not import the client. */
-const ACTIVITY_ITEMS = 64
-const ACTIVITY_LABEL = 120
-const ACTIVITY_DETAIL = 200
-
-const ACTIVITY_STATE = { working: 'working', 'needs-you': 'attention', finished: 'done' } as const
-const ACTIVITY_ORDER = { attention: 0, working: 1, done: 2 } as const
-
-const clip = (text: string, most: number): string => (text.length <= most ? text : `${text.slice(0, most - 1).trimEnd()}…`)
 
 /**
  * The COMPLETE list of the sessions whose state is known, most urgent first: needs you,
@@ -1088,21 +872,6 @@ export function activityRows(runs: Iterable<Run>, project: string | null = null,
   return rows.slice(0, ACTIVITY_ITEMS)
 }
 
-/**
- * What a finished session's item is (protocol 2.55.0): how its turn ended (`turnEnd`), except that a
- * stall the person had on screen as it happened is no news — they saw it stop — and is the plain
- * finished item. A turn this module did not hear end (interrupted by the person, a conversation read
- * back after a restart) is the plain finished item too.
- */
-export function endOf(run: Pick<Run, 'turnEnd' | 'seen' | 'looking' | 'background'>): TurnEnd {
-  const end = run.turnEnd
-  const waking = run.background || 0
-  const plain: TurnEnd = { state: 'done', event: null, label: null, detail: waking > 0 ? `turn ended; ${waking} background task${waking === 1 ? '' : 's'} still running` : 'turn ended', asks: null }
-  if (!end) return plain
-  if (end.event === STALLED_EVENT && (run.seen || run.looking.size > 0)) return plain
-  return end
-}
-
 /** A turn's end that needs the person, as a notice says it: the event's words, then its own. */
 export function noticeAsks(end: TurnEnd): string {
   const says = TURN_EVENTS.find((one) => one.id === end.event)?.says ?? 'Waiting for you'
@@ -1124,17 +893,6 @@ export function waitingOf(event: string, said: { get(name: string): string | nul
 
 /** Whether a conversation has had a turn: heard working or finishing, or recorded by the program (the kit's `record/restart`). */
 export { hadTurn }
-
-/**
- * Whether a session that says it is waiting (`needs-you`) needs the person: it has had a turn — the
- * program asked something in a conversation, never at an empty prompt — and nobody has had it on
- * screen since it began to wait. A conversation with no turn yet never needs anyone, and a question
- * the person has seen is theirs to answer when they choose: the Inbox line goes, and does not come
- * back when they look away. Answering, ending the session and a new state all end it as well.
- */
-export function needsYou(run: Pick<Run, 'state' | 'turned' | 'settled' | 'seen' | 'looking'>): boolean {
-  return run.state === 'needs-you' && hadTurn(run) && !run.seen && run.looking.size === 0
-}
 
 /** The place a conversation's Inbox line goes to: the place it is open at, else the one it belongs to, else the first that lists it. */
 export function placeEntryFor(places: Places, id: string): PlaceEntry | null {
@@ -1279,17 +1037,6 @@ export interface Showing {
 
 /** How many pages' places are kept at once: a bound on what anything on loopback with the ticket can grow. */
 const SHOWING_PAGES = 32
-
-/** A place as `places.json` holds it, as the rest of this file names one. */
-export function placeOf(entry: PlaceEntry): NamedPlace {
-  const kehikko = kehikkoOf(entry.kehikko)
-  return {
-    epic: entry.epic,
-    parts: [...entry.parts],
-    kehikko,
-    ...(entry.kehikko?.name ? { kehikkoName: entry.kehikko.name } : {}),
-  }
-}
 
 /** Something following along: every change of state, and — when it asked for them — notices. */
 export interface Follower {
@@ -4186,20 +3933,6 @@ const INSTALL = 'install'
 /** How much of the installer's output is kept to explain a failure. */
 const INSTALL_LOG = 16_000
 
-/** The process and everything it started: the group first, then the pty. */
-function kill(pty: Pty): void {
-  try {
-    if (pty.pid > 1) process.kill(-pty.pid, 'SIGHUP')
-  } catch {
-    /* Already gone, or never had its own group. */
-  }
-  try {
-    pty.kill()
-  } catch {
-    /* Same. */
-  }
-}
-
 /* ------------------------------------------------------------------------ *
  * The one set of runs this process has, and the socket in front of it
  * ------------------------------------------------------------------------ */
@@ -4429,23 +4162,6 @@ export function sessionSockets(port: () => number, log: (line: string) => void):
  * written to the emulator unread; what this module says to its own page is
  * text. A program cannot print its way into the second.
  */
-/** One viewer's socket as `hold` needs it, whichever server holds it: `ws` under Vite, Bun's own under `serve.ts`. */
-export interface Connection {
-  open: () => boolean
-  /** Bytes, sent as a binary frame: what the program printed. */
-  sendBytes: (data: Uint8Array) => void
-  /** Text: what this module says to its own page. */
-  sendText: (text: string) => void
-  close: (code: number, reason: string) => void
-  terminate: () => void
-}
-
-/** What a server tells a held connection: a text frame heard, or the socket gone. */
-export interface Held {
-  heard: (text: string) => void
-  gone: () => void
-}
-
 function hold(ws: Connection, runs: Runs, log: (line: string) => void): Held {
   let run: Run | null = null
   let admitted = false

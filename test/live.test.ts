@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { listing, runOf, type Listing } from '../doors.ts'
-import { CLOSED, TYPING_QUIET_MS, Runs, activityRows, keptProjects, deliveryOf, sameProject, TELL_ENV, TICKET, fenced, headless, opening, readPlace, sayable, type Follower, type Notice, type Opening, type Pty, type Run, type RunsOptions, type Stated, type Viewer } from '../live.ts'
+import { CLOSED, TYPING_QUIET_MS, Runs, activityRows, keptProjects, deliveryOf, sameProject, TELL_ENV, TICKET, headless, opening, readPlace, type Follower, type Notice, type Opening, type Pty, type Run, type RunsOptions, type Stated, type Viewer } from '../live.ts'
 import { placeKey } from '../place.ts'
 import { GUARDED_TOOLS, RESEARCH_LINE, SELF as CONTEXT_SELF, type GuardAnswer, unguardedHook as UNGUARDED } from '../context.ts'
 import { WORK_QUEUE_FRESH_MS } from '../workQueue.ts'
@@ -38,8 +38,6 @@ import { answer } from '../doors.ts'
  * returning viewer is sent is exactly the thing worth being sure of.
  */
 
-const PORT = 8130
-const OK = { origin: `http://127.0.0.1:${PORT}`, host: `127.0.0.1:${PORT}` }
 const A = 'ses_11111111111141118111111111111111'
 const B = 'ses_22222222222242228222222222222222'
 const HERE = { epic: 'thesis', parts: ['methods'], kehikko: { id: 3 }, kehikkoName: 'writing' }
@@ -52,27 +50,6 @@ const project = () => {
 }
 afterAll(() => {
   for (const dir of made) removeKit(dir)
-})
-
-describe('who may open a session', () => {
-  test('this module’s own page, on either spelling of loopback', () => {
-    expect(fenced(OK, PORT).ok).toBe(true)
-    expect(fenced({ origin: `http://localhost:${PORT}`, host: `localhost:${PORT}` }, PORT).ok).toBe(true)
-  })
-
-  test('another origin, no origin, a rebound host and another port are all refused', () => {
-    expect(fenced({ origin: 'https://evil.example', host: OK.host }, PORT).ok).toBe(false)
-    expect(fenced({ host: OK.host }, PORT).ok).toBe(false)
-    expect(fenced({ origin: OK.origin, host: 'evil.example' }, PORT).ok).toBe(false)
-    expect(fenced({ origin: 'http://127.0.0.1:7920', host: OK.host }, PORT).ok).toBe(false)
-  })
-
-  test('a close reason is cut by bytes, on a character boundary', () => {
-    const long = 'That did not carry this module’s ticket — '.repeat(6)
-    expect(Buffer.byteLength(sayable(long))).toBeLessThanOrEqual(123)
-    expect(sayable(long)).not.toContain('�')
-    expect(sayable('short')).toBe('short')
-  })
 })
 
 describe('the opening frame', () => {
