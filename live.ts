@@ -12,7 +12,6 @@ import { inFolders, resumeFolder, startFolder } from 'kehikot-agent-kit/serve/fo
 import { liveState } from 'kehikot-agent-kit/serve/live'
 import { QuestionWakes, answersQuestion } from 'kehikot-agent-kit/serve/answer-wake'
 import { hadTurn } from 'kehikot-agent-kit/record/restart'
-import { placeAnswer } from 'kehikot-agent-kit/page/place'
 import { activityPlace, needsYouDetail, needsYouQuestion, type Waiting } from 'kehikot-agent-kit/serve/needs-you'
 import { checkFolder } from './runFolder.ts'
 import { PROJECT_ID, projectFile, readProjectFile } from 'kehikot-module-protocol'
@@ -35,13 +34,13 @@ import { readKeptGuards, writeKeptGuards } from './restarted.ts'
 import { removeKit, sessionKit, sweepKits, writeUnguarded } from './skills.ts'
 import { WorkQueueLookup, askedProviders, keptAt, type FindProviders } from './workQueue.ts'
 import { sessionFlags, spaceRunRule, type SpaceRunRule } from './settings.ts'
-import { extraFolders, refusedLine, sameFolders } from './folders.ts'
+import { extraFolders, refusedLine } from './folders.ts'
 
 /** The project's flags without its chosen agent (protocol 2.126.0: one that only reads runs the plan agent). */
 const withoutAgent = (flags: readonly string[]): string[] => flags.filter((one, i) => one !== '--agent' && flags[i - 1] !== '--agent')
 import { configDirOf, freshToken, hostDoors, onStartingHost, withOwnDoor, hostPlace, type DoorsAsked, type HostPlace, type SessionDoor } from './doorConfig.ts'
 import { AGENT_ID, AGENT_TYPE, FOUND_MOST, isResearch, taskLine, type Found, type Told } from './research.ts'
-import { context, guard, readTold, toldWords, unguardedHook, type GuardAnswer, type HookAnswer, type Said, type Started } from './context.ts'
+import { context, guard, readTold, unguardedHook, type GuardAnswer, type HookAnswer, type Said, type Started } from './context.ts'
 import type { PlacedGuard } from 'kehikot-module-protocol'
 import { ID } from './manifest.ts'
 import { stepRecorder } from './stepRecord.ts'
@@ -53,13 +52,18 @@ export { type Fenced, fenced, sayable } from 'kehikot-agent-kit/run/fence'
 import { size, readPlace, placeOf } from 'kehikot-agent-kit/run/place'
 import { Watch, type Stated, type Unviewed, type WatchPort } from 'kehikot-agent-kit/run/watch'
 import { Viewers, type ViewersPort } from 'kehikot-agent-kit/run/viewers'
+import { Guards, Tokens, type GuardsPort, type TokensPort } from 'kehikot-agent-kit/run/tokens'
+import { Restarts, type RestartsPort } from 'kehikot-agent-kit/run/restarts'
 export { placeName, readPlace, placeOf } from 'kehikot-agent-kit/run/place'
-import { type RecordedPlace, type Refusal, runHome, elsewhereOf, sameProject as kitSameProject } from 'kehikot-agent-kit/run/project'
+import { type RecordedPlace, type Refusal, elsewhereOf, sameProject as kitSameProject } from 'kehikot-agent-kit/run/project'
 export { type RecordedPlace, type Refusal, movedWord, runHome, type Elsewhere, elsewhereOf } from 'kehikot-agent-kit/run/project'
 import { type ActivityRow, ACTIVITY_ITEMS, ACTIVITY_LABEL, ACTIVITY_DETAIL, ACTIVITY_STATE, ACTIVITY_ORDER, clip, endOf, needsYou } from 'kehikot-agent-kit/run/rows'
 export { type ActivityRow, endOf, needsYou } from 'kehikot-agent-kit/run/rows'
 import { type Pty, type Spawn, type Screen, type Viewer, kill, type Connection, type Held } from 'kehikot-agent-kit/run/pty'
 export { type Pty, type Spawn, type Screen, type Viewer, type Connection, type Held } from 'kehikot-agent-kit/run/pty'
+
+/** What git says of one folder's work (the protocol's `SessionFacts`). */
+type WorkFacts = NonNullable<SessionFacts['work']>[number]
 
 /**
  * The sessions that are running, and the socket a page watches one through.
@@ -1123,6 +1127,12 @@ export class Runs {
   private readonly watched: Watch<Run, Places>
   /** Who has a run on screen, the pages following along, and what a person's keys and looks do (the kit's `Viewers`, over `viewersPort`). */
   private readonly viewed: Viewers<Run, Places, Follower, Notice, Showing>
+  /** Where each token was started, what it was told, and what a host is answered about it (the kit's `run/tokens`). */
+  private readonly tokens: Tokens<Run, Places, NamedPlace, Said, WorkFacts>
+  /** The guards kept for each token's session (the kit's `Guards`). */
+  private readonly guards: Guards<Run, Places, PlacedGuard, GuardAnswer>
+  /** What would start differently now, and a restart on a person's press (the kit's `run/restarts`). */
+  private readonly restarts: Restarts<Run, Places, SessionDoor, Active>
   /**
    * The projects (resolved) whose places' background sessions are watched: every project a page or
    * an open has named since this server started. A project is named by the page framed in it, so
@@ -1177,6 +1187,9 @@ export class Runs {
     this.watchEvery = options.watchEvery === undefined ? WATCH_EVERY : options.watchEvery
     this.watched = new Watch(this.watchPort(), { projects: this.projects, unviewed: this.unviewed, extras: this.extras })
     this.viewed = new Viewers(this.viewersPort(), { followers: this.followers, activityIs: this.activityIs, held: this.held, stated: this.stated, showing: this.showing, feeding: this.feeding, projects: this.projects, unviewed: this.unviewed })
+    this.tokens = new Tokens(this.tokensPort(), { issued: this.issued, placed: placedKeys, unviewed: this.unviewed })
+    this.guards = new Guards(this.guardsPort(), this.guardsKept)
+    this.restarts = new Restarts(this.restartsPort())
     const meterEvery = options.meterEvery === undefined ? METER_EVERY : options.meterEvery
     if (meterEvery !== null) setInterval(() => this.meters(), meterEvery).unref?.()
     this.workQueue = new WorkQueueLookup(options.services ?? (async () => []), options.services ? keptAt(join(configDirOf(options.configBase), 'work-queue.json')) : null, this.now)
@@ -1334,6 +1347,61 @@ export class Runs {
       toldResumed: (run) => this.watched.toldResumed(run),
       root: (projectPath) => projectRoot(projectPath),
       sight: (projectPath, id, via, now, label) => sighted(projectPath, id, via, now, label),
+    }
+  }
+
+  /** What the kit's tokens need of this module: the watch's port, the record's readers and where a token's words are kept. */
+  private tokensPort(): TokensPort<Run, Places, NamedPlace, Said, WorkFacts> {
+    return {
+      ...this.watchPort(),
+      isId: (id) => this.program.isId(id),
+      isToken: (token) => PLACE_TOKEN.test(token),
+      root: (projectPath) => projectRoot(projectPath),
+      placeKey: (place) => placeKey(place),
+      placeAt: (places, key) => placeAt(places, key),
+      homeOf: (places, id) => homeOf(places, id),
+      byToken: (places, token) => byToken(places, token),
+      /* The task's run, before the record has its step. */
+      stepOf: (run, conversation) => (run && (run.settled ?? run.id) === conversation ? run.step : undefined),
+      standing: (run) => this.standing(run),
+      exists: (path) => existsSync(path),
+      work: (folder, project) => workFactsOf(folder, { project }),
+      toldFile: (token) => this.toldFileOf(token),
+      readTold: (file) => readTold(file),
+    }
+  }
+
+  /** What the kit's guards need of this module: where a token's guards are kept, and context.ts's `guard`. */
+  private guardsPort(): GuardsPort<Run, Places, PlacedGuard, GuardAnswer> {
+    return {
+      ...this.watchPort(),
+      /* In the session's own folder, for a token this module gives out: none while it is not known. */
+      guardsFile: (token) => this.keptGuardsFile(token),
+      readGuards: (file) => readKeptGuards(file),
+      writeGuards: (file, guards) => writeKeptGuards(file, guards),
+      guarded: (session, token, input, direct) =>
+        guard(
+          { session, token, call: input, direct },
+          {
+            program: this.program,
+            startedOf: (one) => this.startedOf(one),
+            host: (asked) => (this.options.place ?? hostPlace)(asked),
+            keptGuards: (one) => this.keptGuards(one),
+            keepGuards: (one, guards) => this.keepGuards(one, guards),
+          },
+        ),
+      guardsWhat: 'call',
+    }
+  }
+
+  /** What the kit's restarts need of this module: the project's folders, the host's doors and the program's list. */
+  private restartsPort(): RestartsPort<Run, Places, SessionDoor, Active> {
+    return {
+      ...this.watchPort(),
+      folders: (projectPath) => extraFolders(readSettings(projectPath).folders, projectPath),
+      doorsAt: (run, kehikko) => (this.options.doors ?? hostDoors)({ projectPath: run.projectPath, projectId: run.projectId, token: run.token, kehikko }),
+      withOwn: (doors, token) => withOwnDoor(doors, this.host(), token) ?? doors,
+      listing: { located: () => this.program.find().file, supports: (file) => this.program.supports(file), active: (file) => this.program.active(file) },
     }
   }
 
@@ -1941,30 +2009,24 @@ export class Runs {
     return this.watched.knownProjects()
   }
 
-  /** Remember where a token was given out. */
+  /** Remember where a token was given out (the kit's `issue`). */
   private issue(token: string, started: Started): void {
-    this.issued.delete(token)
-    this.issued.set(token, started)
-    while (this.issued.size > 500) this.issued.delete(this.issued.keys().next().value!)
+    this.tokens.issue(token, started)
   }
 
-  /** Where the conversation behind a token was started: its run, what this process gave out, or its kept folder. Null for a token this module never gave out. */
+  /** Where the conversation behind a token was started (the kit's `startedOf`). Null for a token this module never gave out. */
   startedOf(token: string): Started | null {
-    const run = [...this.runs.values()].find((one) => one.what === 'session' && one.token === token && !one.ended)
-    const issued = this.issued.get(token)
-    if (run) return { projectPath: run.projectPath, projectId: run.projectId, place: issued && placeKey(issued.place) === run.key ? issued.place : (run.at ?? run.place ?? issued?.place)!, ...(run.placeless ? { placeless: true as const } : {}) }
-    return issued ?? null
+    return this.tokens.startedOf(token)
   }
 
-  /** The names of the doors the conversation behind a token was started with, when known. */
+  /** The names of the doors the conversation behind a token was started with, when known (the kit's `doorNamesOf`). */
   doorNamesOf(token: string): string[] | null {
-    const run = [...this.runs.values()].find((one) => one.what === 'session' && one.token === token && !one.ended)
-    return run?.doors.length ? run.doors.map((door) => door.name) : null
+    return this.tokens.doorNamesOf(token)
   }
 
-  /** The skills folder of the session behind a token, while it runs: what its context lists. */
+  /** The skills folder of the session behind a token, while it runs: what its context lists (the kit's `kitOf`). */
   kitOf(token: string): string | null {
-    return [...this.runs.values()].find((one) => one.what === 'session' && one.token === token && !one.ended)?.plugin ?? null
+    return this.tokens.kitOf(token)
   }
 
   /**
@@ -1999,20 +2061,12 @@ export class Runs {
   }
 
   private keepGuards(token: string, guards: PlacedGuard[]): void {
-    const before = this.guardsKept.get(token)
-    this.guardsKept.delete(token)
-    this.guardsKept.set(token, { at: Date.now(), guards })
-    /* Bounded: the oldest tokens go first. */
-    while (this.guardsKept.size > 256) this.guardsKept.delete(this.guardsKept.keys().next().value!)
-    /* On disk too, in the session's own folder (restarted.ts), so the host being away does not read as "no guards" once memory has none. Written when they change. */
-    const file = this.keptGuardsFile(token)
-    if (file && JSON.stringify(before?.guards ?? null) !== JSON.stringify(guards)) writeKeptGuards(file, guards)
+    this.guards.keepGuards(token, guards)
   }
 
-  /** The guards kept for a token's session: this process's, else those kept on disk (old, `at: 0`: the host is asked first). */
+  /** The guards kept for a token's session: this process's, else those a process before it kept on disk (the kit's `keptGuards`). */
   private keptGuards(token: string): { at: number; guards: PlacedGuard[] } | null {
-    const file = this.guardsKept.has(token) ? null : this.keptGuardsFile(token)
-    return this.guardsKept.get(token) ?? (file ? readKeptGuards(file) : null)
+    return this.guards.keptGuards(token)
   }
 
   /** Where a session's guards are kept on disk: `guards.json` beside its told.json, in its own folder while it runs; none without one. */
@@ -2022,26 +2076,12 @@ export class Runs {
   }
 
   /**
-   * The plugin's `tool.execute.before` for a guarded tool (`POST /api/guard`, see `guard` in
-   * context.ts): what becomes of one call, the session's or a subagent's, under the guards of the
-   * modules placed on its kehikko. Null: run it as written.
+   * A session's own shell hook (`POST /api/guard`, see `guard.sh` and `guard` in context.ts): what
+   * becomes of one command under the guards of the modules placed on its kehikko (the kit's `guard`).
+   * Null: run it as written — and so on any error.
    */
   async guard(session: string, token: string | null, call: unknown, direct: boolean): Promise<GuardAnswer | null | 'unknown'> {
-    try {
-      return await guard(
-        { session, token, call, direct },
-        {
-          program: this.program,
-          startedOf: (one) => this.startedOf(one),
-          host: (asked) => (this.options.place ?? hostPlace)(asked),
-          keptGuards: (one) => this.keptGuards(one),
-          keepGuards: (one, guards) => this.keepGuards(one, guards),
-        },
-      )
-    } catch (error) {
-      this.log(`opencode: a guard could not be decided, the call runs as written — ${error instanceof Error ? error.message : String(error)}`)
-      return null
-    }
+    return this.guards.guard(session, token, call, direct)
   }
 
   /** Where what the conversation behind a token was last told is kept: beside its kit while it runs. */
@@ -2049,187 +2089,54 @@ export class Runs {
     return join(this.kitOf(token) ?? join(this.options.configBase ?? tmpdir(), 'kehikot-opencode-told'), 'kehikot', 'told.json')
   }
 
-  /** What the conversation behind a token was last told (context.ts), in words; null when nothing is kept. */
+  /** What the conversation behind a token was last told (context.ts), in words; null when nothing is kept (the kit's `toldOf`). */
   toldOf(token: string): Said | null {
-    if (!PLACE_TOKEN.test(token)) return null
-    return toldWords(this.toldFileOf(token))
+    return this.tokens.toldOf(token)
   }
 
-  /**
-   * What a conversation of this project was last told, for the page's "What this conversation was
-   * told": by the token of the run holding it, else the token the record gave it. Null when it was
-   * told nothing this module kept (started elsewhere, or its session's kit is gone).
-   */
+  /** What a conversation of this project was last told, for the page's "What this conversation was told" (the kit's `toldFor`). */
   toldFor(projectPath: string | null, session: string): Said | null {
-    if (!this.program.isId(session)) return null
-    const run = [...this.runs.values()].find((one) => one.what === 'session' && !one.ended && (one.settled ?? one.id) === session && one.token)
-    if (run?.token) return this.toldOf(run.token)
-    const root = projectRoot(projectPath)
-    const read = root.ok ? readPlaces(root.value) : null
-    const token = read?.ok && Object.hasOwn(read.value.sessions, session) ? read.value.sessions[session]?.token : undefined
-    return token ? this.toldOf(token) : null
+    return this.tokens.toldFor(projectPath, session)
   }
 
-  /**
-   * The place a token's conversation belongs to, as the record says — what a
-   * Kehikot door is told (`/api/kehikot/place`). A conversation running here
-   * that the program has not recorded yet belongs to the place it was started
-   * at. Null for a token nothing here gave out.
-   */
+  /** The place a token's conversation belongs to, as the record says — what a Kehikot door is told (the kit's `placeOf`). */
   placeOf(token: string, projectPath: string | null): RecordedPlace | null {
-    const run = [...this.runs.values()].find((one) => one.token === token && !one.ended)
-    const root = projectRoot(run?.projectPath ?? projectPath)
-    const read = root.ok ? readPlaces(root.value) : null
-    const recorded = read?.ok ? read.value : null
-    const said = (conversation: string, key: string | null): RecordedPlace | null => {
-      /* The kehikko off the record's entry, else the one the run was opened at (protocol 2.133.0 files by the space). */
-      const read = key ? placeAt(recorded, key) : null
-      const opened = run?.place ?? run?.at
-      const place = read && read.kehikko === null && opened && placeKey(opened) === key ? { ...read, kehikko: opened.kehikko } : read
-      if (!place) return null
-      /* The step it was started for (protocol 2.124.0), as the record keeps it, or the task's run before the record has it. */
-      const entry = recorded && Object.hasOwn(recorded.sessions, conversation) ? recorded.sessions[conversation] : undefined
-      const step = entry?.step ?? (run && (run.settled ?? run.id) === conversation ? run.step : undefined)
-      return { ...placeAnswer(conversation, place), ...(step ? { step } : {}) }
-    }
-    if (run) {
-      const conversation = run.settled ?? run.id
-      const home = recorded && run.settled ? homeOf(recorded, run.settled) : null
-      /* Disconnected by a person: it belongs nowhere, whatever place its run was opened at. */
-      if (!home && recorded && run.settled && isDetached(recorded, run.settled)) return null
-      return said(conversation, home ?? (run.place ? placeKey(run.place) : run.settled ? null : run.key))
-    }
-    const found = recorded ? byToken(recorded, token) : null
-    return found ? said(found.id, found.home) : null
+    return this.tokens.placeOf(token, projectPath)
   }
 
-  /**
-   * What the host is answered about a token (`/api/kehikot/place`, the protocol's `recordedPlaceResult`):
-   * its place, with what is known of the conversation beside it when `facts` are asked for (protocol
-   * 2.114.0) — they cost a look at git. With no place, `closed` when this module held the conversation
-   * and the person disconnected it, which ends the notices it posted; never for one asleep, put away,
-   * stopped or restarting, nor for a token this module does not know.
-   */
+  /** What the host is answered about a token (`/api/kehikot/place`, the kit's `recordedPlace`). */
   async recordedPlace(token: string, projectPath: string | null, facts = false): Promise<RecordedPlaceResult> {
-    const place = this.placeOf(token, projectPath)
-    if (!place) return { ok: true, place: null, ...(this.closedFor(token, projectPath) ? { closed: true as const } : {}) }
-    return { ok: true, place: facts ? { ...place, facts: await this.factsOf(token, place.conversation, projectPath) } : place }
+    return this.tokens.recordedPlace(token, projectPath, facts)
   }
 
-  /** Whether the conversation behind a token is in the record and the person took it off its place, with nobody having assigned it since. */
-  private closedFor(token: string, projectPath: string | null): boolean {
-    const run = [...this.runs.values()].find((one) => one.token === token && !one.ended)
-    const root = projectRoot(run?.projectPath ?? projectPath)
-    const read = root.ok ? readPlaces(root.value) : null
-    if (!read?.ok) return false
-    const id = run ? run.settled : (byToken(read.value, token)?.id ?? null)
-    return id !== null && isDetached(read.value, id)
-  }
-
-  /**
-   * What is known of a conversation beside its place (protocol 2.114.0, `sessionFactsSchema`). Absent is
-   * "not said": one this module did not start, and sees no process of, may run in a terminal elsewhere,
-   * so nothing is said of whether it runs. The work is what git says of the folder its process runs in.
-   */
-  private async factsOf(token: string, conversation: string, projectPath: string | null): Promise<SessionFacts> {
-    const run = [...this.runs.values()].find((one) => one.what === 'session' && one.token === token && !one.ended)
-    const board = readTold(this.toldFileOf(token))?.board
-    const warned = board?.warned.length ? { warned: board.warned } : {}
-    if (!run) {
-      const elsewhere = this.unviewed.get(conversation)
-      if (elsewhere) return { running: true, ...(elsewhere.state === null ? {} : { working: elsewhere.state !== 'finished' }), ...warned }
-      const read = projectPath ? readPlaces(projectPath) : null
-      const entry = read?.ok && Object.hasOwn(read.value.sessions, conversation) ? read.value.sessions[conversation] : undefined
-      const outside = !this.issued.has(token) && (placedKeys.has(token) || Boolean(entry?.seen))
-      return { ...(outside ? {} : { running: false }), ...warned }
-    }
-    const state = this.standing(run).state
-    const working = state === 'busy' || state === 'asks' ? { working: true } : state === 'idle' || state === 'typing' ? { working: false } : {}
-    /* A project renamed while it runs: the process goes on in the folder under its new name. */
-    const folder = run.cwd && existsSync(run.cwd) ? run.cwd : run.projectPath
-    const work = await workFactsOf(folder, { project: run.projectPath }).catch(() => null)
-    return { running: true, ...working, ...(work ? { work: [work] } : {}), ...warned }
-  }
-
-  /**
-   * Which doors a running session would be given now that it was not, and
-   * which it has that its kehikko no longer holds — by name, for the line that
-   * offers a restart. Null when it was given none, or the host does not answer.
-   */
+  /** Which doors a running session would be given now that it was not, and which it has that its kehikko no longer holds (the kit's `doorsChanged`). */
   async doorsChanged(id: string): Promise<{ added: string[]; removed: string[] } | null> {
-    const run = this.find(id)
-    if (!run?.token) return null
-    const kehikko = run.at?.kehikko && 'key' in run.at.kehikko ? run.at.kehikko.key : null
-    const now = await (this.options.doors ?? hostDoors)({ projectPath: run.projectPath, projectId: run.projectId, token: run.token, kehikko }).catch(() => null)
-    if (!now) return null
-    const had = new Set(run.doors.map((door) => door.name))
-    /* As a session would be given them now: with this module's own (`start`). */
-    const has = new Set((withOwnDoor(now, this.host(), run.token) ?? now).map((door) => door.name))
-    return { added: [...has].filter((name) => !had.has(name)), removed: [...had].filter((name) => !has.has(name)) }
+    return this.restarts.doorsChanged(id)
   }
 
-  /**
-   * Whether the project's other folders (folders.ts) are not the ones `run` was started with: a
-   * change the person made applies when the session restarts. Compared as a start gives them
-   * (`extraFolders` of its project, wherever it runs). Never for a view of a session started
-   * elsewhere: it was given no folders of this module's.
-   */
+  /** Whether the project's other folders (folders.ts) are not the ones `run` was started with (the kit's `foldersChanged`). */
   foldersChanged(run: Run): boolean {
-    if (run.what !== 'session' || run.ended || run.joined) return false
-    return !sameFolders(extraFolders(readSettings(run.projectPath).folders, run.projectPath), run.folders ?? [])
+    return this.restarts.foldersChanged(run)
   }
 
-  /**
-   * The person saved the project's settings: each running session of that project whose other
-   * folders are now not the ones it has is told so, for the line that offers a restart, and told
-   * again when they are the same once more.
-   */
+  /** The person saved the project's settings: each running session is told whether its other folders changed (the kit's `settingsSaved`). */
   settingsSaved(projectPath: string): void {
-    for (const run of this.runs.values()) {
-      if (run.what !== 'session' || run.projectPath !== projectPath) continue
-      const changed = this.foldersChanged(run)
-      for (const viewer of run.viewers) viewer.say({ session: run.settled ?? run.id, folders: changed ? 'changed' : 'same' })
-    }
+    this.restarts.settingsSaved(projectPath)
   }
 
-  /**
-   * End a session whose project's folder was renamed under it, so that it is resumed in the new
-   * folder: only on a person's press, and never while it is working. Its viewers are closed with
-   * `CLOSED.moved` and open it again, which resumes the same session with the new folder as its
-   * working directory. A sentence when it is not done.
-   */
+  /** End a session to be resumed, on a person's press and never while it is working (the kit's `restartIn`). A sentence when it is not done. */
   restartIn(id: string, why: 'moved' | 'doors' | 'folders' = 'moved'): true | string {
-    const run = this.find(id)
-    if (!run) return 'That session is not running.'
-    if (why === 'moved' && run.cwd === runHome(run)) return 'That session already runs in its project’s folder.'
-    if (run.state === 'working') return 'It is working. Restart it when it is idle.'
-    run.restarting = true
-    this.log(`opencode: ${run.settled ?? run.id} is ended by a person to be resumed ${why === 'doors' ? 'with the doors of its kehikko now' : why === 'folders' ? 'with the project’s other folders now' : `in ${run.projectPath}`}`)
-    kill(run.pty)
-    return true
+    return this.restarts.restartIn(id, why)
   }
 
-  /**
-   * What the program says is running, asked now. Not asked of a copy that
-   * cannot answer, and that is said as what it is.
-   */
-  async running(file: string | null = this.program.find().file): Promise<Running> {
-    if (!file) return { known: false, why: 'failed' }
-    if (!(await this.program.supports(file)).lists) return { known: false, why: 'too-old' }
-    return this.program.active(file).catch((): Running => ({ known: false, why: 'failed' }))
+  /** What the program says is running, asked now (the kit's `running`). */
+  async running(file?: string | null): Promise<Running> {
+    return this.restarts.running(file)
   }
 
-  /**
-   * Of what is running, the processes that hold this session and are not
-   * this module's own: the background one if there is one — a view of it
-   * starts nothing, so it is always the one to take — and otherwise a process
-   * with a terminal of its own.
-   */
+  /** Of what is running, the processes that hold this session and are not this module's own (the kit's `others`). */
   others(running: Running, session: string): { background: Active | null; open: Active | null } {
-    if (!running.known) return { background: null, open: null }
-    const mine = new Set([...this.runs.values()].map((run) => run.pty.pid))
-    const there = running.active.filter((one) => one.session === session && !(one.pid !== null && mine.has(one.pid)))
-    return { background: there.find((one) => one.kind === 'background' && one.handle) ?? null, open: there.find((one) => !(one.kind === 'background' && one.handle)) ?? null }
+    return this.restarts.others(running, session)
   }
 
   /**
