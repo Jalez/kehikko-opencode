@@ -937,7 +937,7 @@ describe('a session that is already running somewhere else', () => {
     await flush()
     expect(lastHeader(s)[0]!.options![0]).toMatchObject({ label: 'tighten the methods', detail: 'idle · (running elsewhere)' })
   })
-  test('"Leave it" starts nothing: one sentence says so, a copy is still one press, and reading the list again does not try the session again', async () => {
+  test('"Leave it" starts nothing: one quiet line says so, a copy and a new conversation are plain presses, and reading the list again does not try the session again', async () => {
     const s = server({ [KEY()]: [row('a', { label: 'tighten the methods', elsewhere: terminal })] })
     const { container } = render(<Sessions theme="dark" at={at()} api={s.api} />)
     await flush()
@@ -948,8 +948,8 @@ describe('a session that is already running somewhere else', () => {
     await flush()
     expect(container.querySelector('[data-elsewhere-question]')).toBeNull()
     const left = container.querySelector('[data-left-alone]') as HTMLElement
-    expect(left.textContent).toContain('“tighten the methods” stays open in the other OpenCode process. Nothing was started here.')
-    expect(left.textContent).toContain('Open it here anyway')
+    expect(left.textContent).toContain('“tighten the methods” is open in a terminal or an editor (process 82070). Nothing was started here.')
+    expect([...left.querySelectorAll('[data-left-action]')].map((one) => one.textContent)).toEqual(['Open a copy', 'Start a new conversation'])
     expect(mounted.length).toBe(0)
     expect(all(container)).toEqual([])
   })
@@ -1037,7 +1037,7 @@ describe('a session that is already running somewhere else', () => {
     expect(shown(container)).toEqual(['whole@3:a'])
   })
 
-  test('"Leave it", then the page opened again: no question and nothing started, while the same process has it', async () => {
+  test('"Leave it", then the page opened again: the quiet line, no question and nothing started; "Start a new conversation" starts one here', async () => {
     const s = server(listed())
     const first = render(<Sessions theme="dark" at={at()} api={s.api} />)
     await flush()
@@ -1047,11 +1047,19 @@ describe('a session that is already running somewhere else', () => {
     await flush()
     first.unmount()
     mounted.length = 0
+
     const { container } = render(<Sessions theme="dark" at={at()} api={s.api} />)
     await flush()
+    await flush()
     expect(container.querySelector('[data-elsewhere-question]')).toBeNull()
-    expect(container.querySelector('[data-left-alone]')).not.toBeNull()
     expect(mounted.length).toBe(0)
+    const left = container.querySelector('[data-left-alone]') as HTMLElement
+    expect(left.textContent).toContain('is open in a terminal or an editor (process 82070)')
+
+    fireEvent.click(left.querySelector('[data-left-action="new"]') as HTMLElement)
+    await flush()
+    expect(container.querySelector('[data-left-alone]')).toBeNull()
+    expect(shown(container)).toEqual(['whole@3:new'])
   })
 
   test('coming back to the place asks the program again: what was running is never remembered', async () => {

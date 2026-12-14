@@ -39,6 +39,9 @@ import {
   surplus,
   type Standing as Place,
   type View,
+  COPY_HERE,
+  NEW_HERE,
+  leftSaid,
 } from './view/places.ts'
 import { TerminalView, keyGate, type Said, type Standing } from './view/terminal-view.tsx'
 import { TaskView, taskSession } from './view/task-view.tsx'
@@ -1207,16 +1210,18 @@ export function Sessions({
         </div>
       )}
 
-      {/* "Leave it": nothing was started and nothing is on screen. The place opens nothing by itself until
-          the canvas moves; the View menu, or a copy, is the person's. */}
+      {/* "Leave it": nothing was started and nothing is on screen. One quiet line says where the
+          conversation is, with two plain actions; the place opens nothing by itself while the same
+          process has it. */}
       {leftAlone && here && stuck && (
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-4" data-left-alone>
-          <Cover state="empty" name={NAME}>
-            {`${stuckLabel ? `“${brief(stuckLabel, 60)}”` : 'This conversation'} stays open in the other ${here.program.name} process. Nothing was started here.`}
-          </Cover>
-          <Button size="sm" variant="outline" className="h-7 px-3 text-xs" title={COPY.means} onClick={() => copyHere(stuck)}>
-            {COPY.word}
-          </Button>
+        <div className="text-muted-foreground flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 py-2 text-xs" data-left-alone>
+          <span className="min-w-0">{leftSaid(here.program.name, stuckLabel ? brief(stuckLabel, 60) : '', stuck.there)}</span>
+          <button type="button" className="hover:text-foreground underline-offset-2 hover:underline" data-left-action="copy" title={COPY.means} onClick={() => copyHere(stuck)}>
+            {COPY_HERE}
+          </button>
+          <button type="button" className="hover:text-foreground underline-offset-2 hover:underline" data-left-action="new" onClick={() => open(null, false, true)}>
+            {NEW_HERE}
+          </button>
         </div>
       )}
 
