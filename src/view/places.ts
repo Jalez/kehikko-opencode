@@ -356,3 +356,20 @@ export function standingWords(
 
 /** What a person answered about a conversation another process has open: the agent kit's rule (`page/answers`). */
 export { answerFor, readAnswered, stillAnswered, type Answered } from 'kehikot-agent-kit/page/answers'
+
+/** Where the other process is, in a few words: "in a terminal or an editor (process 80229)". */
+function heldWhere(program: string, there: Elsewhere | null): string {
+  const process = there?.pid ? ` (process ${there.pid})` : ''
+  if (there?.kind === 'interactive') return `in a terminal or an editor${process}`
+  return `in another ${program} process${process}`
+}
+
+/** The quiet line after "Leave it": where the conversation is, and that nothing was started here. */
+export function leftSaid(program: string, label: string, there: Elsewhere | null): string {
+  const which = label ? `“${label}”` : 'This conversation'
+  return `${which} is open ${heldWhere(program, there)}. Nothing was started here.`
+}
+
+/** The two plain actions beside that line. */
+export const COPY_HERE = 'Open a copy'
+export const NEW_HERE = 'Start a new conversation'
