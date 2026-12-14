@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { BRING_PATH, FIND_PATH, START_PATH, STOP_PATH, bring, find, hostDoor, mentionIn, type AdoptNeeds } from '../adopt.ts'
+import { listing, type Listing } from '../doors.ts'
 import { MANIFEST } from '../manifest.ts'
 import { Runs, headless, type Pty } from '../live.ts'
 import { placeKey, spaceOf } from '../place.ts'
@@ -322,7 +323,7 @@ describe('start: a new conversation fed the brief, the way a place starts one', 
       ptys.push(pty)
       return pty
     } })
-    return { runs, ptys, names: (dir: string) => held.set(dir, [{ id: C, label: 'Adopt !7 and carry on', firstPrompt: 'Adopt !7 and carry on', lastActive: 5 }]) }
+    return { runs, ptys, program, names: (dir: string) => held.set(dir, [{ id: C, label: 'Adopt !7 and carry on', firstPrompt: 'Adopt !7 and carry on', lastActive: 5 }]) }
   }
 
   test('OpenCode is started with the brief as its first prompt, last; the id it names is answered, and the conversation is filed under the place', async () => {
@@ -347,6 +348,23 @@ describe('start: a new conversation fed the brief, the way a place starts one', 
     /* The handle `start` answered is its run's id, and stands for the conversation. */
     expect(w.runs.sessionOf(B)).toBe(C)
     expect(w.runs.taskView(C)).toMatchObject({ projectPath: dir, place: { epic: 'thesis', parts: ['methods'] } })
+  })
+
+  test('a task’s title is still its label in the list after the module restarts, over the brief OpenCode calls it by', async () => {
+    const dir = project()
+    const w = world()
+    const started = w.runs.startTask(dir, named(THERE), 'Adopt !7 and carry on', 'Fix the list')
+    while (!w.ptys[0]) await new Promise((done) => setTimeout(done, 5))
+    w.names(dir)
+    expect(await started).toEqual({ ok: true, session: C })
+    await w.runs.settle(w.runs.find(C)!)
+    w.runs.endAll()
+    /* A restart: a fresh `Runs` over the same project record; OpenCode still calls it by its first prompt. */
+    const again = world()
+    again.names(dir)
+    const said = (await listing(dir, placeKey(named(THERE)), again.runs, again.program)) as Listing
+    expect(said.ok).toBe(true)
+    expect(said.sessions.find((one) => one.id === C)?.label).toBe('Fix the list')
   })
 
   test('at project level (place null) it is filed under the project, no epic', async () => {

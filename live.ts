@@ -2061,9 +2061,9 @@ export class Runs {
   /** The titles of the tasks started here, by conversation (`entitle`). */
   private readonly titles = new Map<string, string>()
 
-  /** A conversation's label: its program's, except that a task's title stands before its first prompt, the brief. */
-  titled(session: string, known: { label: string; firstPrompt?: string } | undefined): string {
-    const given = this.titles.get(session)
+  /** A conversation's label: its program's, except that a task's title (held here, or kept in its record) stands before its first prompt, the brief. */
+  titled(session: string, known: { label: string; firstPrompt?: string } | undefined, kept?: { title?: string }): string {
+    const given = this.titles.get(session) ?? kept?.title
     return given && (!known?.label || known.label === known.firstPrompt) ? given : (known?.label ?? '')
   }
 
@@ -3046,11 +3046,12 @@ export class Runs {
     if (run.title) this.entitle(run.settled, run.title)
     delete run.title
     const known = (await this.program.sessions(run.projectPath, [run.settled])).find((one) => one.id === run.settled)
-    const label = this.titled(run.settled, known)
+    const record = readPlaces(run.projectPath)
+    const label = this.titled(run.settled, known, record.ok && Object.hasOwn(record.value.sessions, run.settled) ? record.value.sessions[run.settled] : undefined)
     if (run.place) {
       /* Started here: it belongs here from its first moment, with its token. */
       if (this.taskIds.has(run.id)) this.taskIds.add(run.settled)
-      const written = born(run.projectPath, run.place, run.settled, run.token, { label, lastActive: known?.lastActive, ...(run.step ? { step: run.step } : {}), ...(run.prepare ? { prepare: true } : {}), ...(this.taskIds.has(run.id) ? { task: true } : {}), folder: run.folder ?? null })
+      const written = born(run.projectPath, run.place, run.settled, run.token, { label, lastActive: known?.lastActive, ...(run.step ? { step: run.step } : {}), ...(run.prepare ? { prepare: true } : {}), ...(this.taskIds.has(run.id) ? { task: true } : {}), title: this.titles.get(run.settled), folder: run.folder ?? null })
       if (!written.ok) this.log(`opencode: ${written.error}`)
       run.place = null
       if (run.state) this.markWorking(run.projectPath, run.settled, run.state, !run.joined)
