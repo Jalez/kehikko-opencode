@@ -107,7 +107,7 @@ export const HOST_DOOR = hostDoor(() => {
     sessionOf: (asked) => runs.sessionOf(asked),
     rehome: (session, place) => runs.rehome(session, place),
     told: (projectPath, assigned) => runs.told(projectPath, assigned),
-    start: (projectPath, place, brief, title, id, step, prepare, folder) => runs.startTask(projectPath, place, brief, title, id, step, prepare, folder),
+    start: (projectPath, place, brief, title, id, step, prepare, folder, placeless) => runs.startTask(projectPath, place, brief, title, id, step, prepare, folder, placeless),
     stop: (session) => runs.stopTask(session),
   }
 })

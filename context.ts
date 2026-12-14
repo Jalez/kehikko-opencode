@@ -16,7 +16,7 @@ import type { Program } from './program.ts'
 import { BOOT, restartedSince } from './restarted.ts'
 import { restartNote, unguardedSaid } from './workQueue.ts'
 import { kitSkills, skillsText } from './skills.ts'
-import { PLACE_TOKEN, born, byToken, homeOf, placeAt, projectRoot, readPlaces, readSettings, type NamedPlace, type Places } from './record.ts'
+import { PLACE_TOKEN, born, byToken, homeOf, isPlaceless, placeAt, projectRoot, readPlaces, readSettings, type NamedPlace, type Places } from './record.ts'
 
 /**
  * What a session this module started is told of where it is, without anybody typing anything:
@@ -63,6 +63,8 @@ export interface Started {
   projectPath: string
   projectId: string | null
   place: NamedPlace
+  /** A task started with no place (Jalez/kehikko#827): filed as listed there, with no home and not as its own. */
+  placeless?: true
 }
 
 export interface ContextNeeds {
@@ -246,7 +248,7 @@ function named(key: string, places: Places, started: NamedPlace): NamedPlace | n
  * files it nowhere and nobody said otherwise (see "The filing"). True when nothing is left to file:
  * filed now, or a sub-agent's thread whose conversation is filed already.
  */
-export async function autoFile(projectPath: string, place: NamedPlace, said: string, token: string, needs: ContextNeeds): Promise<boolean> {
+export async function autoFile(projectPath: string, place: NamedPlace, said: string, token: string, needs: ContextNeeds, placeless = false): Promise<boolean> {
   const read = readPlaces(projectPath)
   if (!read.ok || leftAlone(read.value, said)) return false
   /* What it settles as: a sub-agent's thread (a hook run inside it) is the conversation that spawned it. */
@@ -257,7 +259,7 @@ export async function autoFile(projectPath: string, place: NamedPlace, said: str
   /* One token, one conversation: a conversation cleared into a new one in the same process is filed without it. */
   const free = !byToken(read.value, token)
   const before = ownOfKey(read.value, placeKey(place))
-  const written = born(projectPath, place, session, free ? token : null)
+  const written = born(projectPath, place, session, free ? token : null, placeless ? { placeless: true } : {})
   if (!written.ok) {
     needs.log(`opencode: ${session} could not be filed under the place it was started at — ${written.error}`)
     return false
@@ -282,18 +284,18 @@ function notesPlace(projectPath: string, place: NamedPlace): NotesPlace {
 /** Filed already, or kept out of filing by a person: never filed by itself. */
 function leftAlone(places: Places, id: string): boolean {
   const entry = Object.hasOwn(places.sessions, id) ? places.sessions[id] : undefined
-  return Boolean(homeOf(places, id) || entry?.ignored || entry?.detached)
+  return Boolean(homeOf(places, id) || entry?.ignored || entry?.detached || isPlaceless(places, id))
 }
 
 const ownOfKey = (places: Places, key: string): string | null => (Object.hasOwn(places.places, key) ? (places.places[key]?.own ?? places.places[key]?.current ?? null) : null)
 
 /** File it now, or a moment later while OpenCode writes its record of the prompt just sent. */
-async function fileSoon(projectPath: string, place: NamedPlace, session: string, token: string, needs: ContextNeeds, left = FILE_TRIES): Promise<void> {
-  if (await autoFile(projectPath, place, session, token, needs)) return
+async function fileSoon(projectPath: string, place: NamedPlace, session: string, token: string, needs: ContextNeeds, left = FILE_TRIES, placeless = false): Promise<void> {
+  if (await autoFile(projectPath, place, session, token, needs, placeless)) return
   const read = readPlaces(projectPath)
   const entry = read.ok && Object.hasOwn(read.value.sessions, session) ? read.value.sessions[session] : undefined
   if (left <= 1 || !needs.later || (read.ok && homeOf(read.value, session)) || entry?.ignored || entry?.detached) return
-  needs.later(() => void fileSoon(projectPath, place, session, token, needs, left - 1).catch(() => {}), FILE_EVERY)
+  needs.later(() => void fileSoon(projectPath, place, session, token, needs, left - 1, placeless).catch(() => {}), FILE_EVERY)
 }
 
 /**
@@ -314,8 +316,8 @@ export async function context(asked: { event: string; session: string; token: st
   /* Between tool calls (#558): nothing to file, and the host is asked only when there may be news. */
   if (event === 'PostToolUse' && needs.between && !needs.between.due(token, projectPath)) return null
   /* A prompt was sent: the conversation exists, or is about to. A start of one the record holds already (resumed, woken) is filed at once. */
-  if (event === 'UserPromptSubmit') await fileSoon(projectPath, started.place, session, token, needs)
-  else if (event !== 'PostToolUse') await autoFile(projectPath, started.place, session, token, needs)
+  if (event === 'UserPromptSubmit') await fileSoon(projectPath, started.place, session, token, needs, FILE_TRIES, started.placeless === true)
+  else if (event !== 'PostToolUse') await autoFile(projectPath, started.place, session, token, needs, started.placeless === true)
 
   /* Where it belongs now: the record's say, else where it was started (it is filed there at its first prompt). */
   const read = readPlaces(projectPath)
