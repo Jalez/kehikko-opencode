@@ -327,12 +327,15 @@ export const COPY = {
   means: 'OpenCode keeps no lock on a conversation, so it opens here too, in a second process beside the other one. Use one of the two at a time.',
 }
 
+/** The word for a session that was started without folders on its project's list. */
+export const LEFT_OUT = 'folders left out'
+
 /**
  * What a session on screen is, when it is not simply this module's own: the
  * word beside its label in the corner, and the sentence behind it.
  */
 export function standingWords(
-  how: { background?: Elsewhere; copyOf?: Elsewhere; unchecked?: 'too-old' | 'failed' } | undefined,
+  how: { background?: Elsewhere; copyOf?: Elsewhere; unchecked?: 'too-old' | 'failed'; leftOut?: string[] } | undefined,
   program: string,
   now: number,
 ): { word: string; means: string } | null {
@@ -351,8 +354,26 @@ export function standingWords(
           : `Resumed without checking whether it is already open somewhere else: which process holds it could not be asked.`,
     }
   }
+  if (how?.leftOut?.length) return { word: LEFT_OUT, means: `Not given to this session: ${how.leftOut.join(' ')}` }
   return null
 }
 
 /** What a person answered about a conversation another process has open: the agent kit's rule (`page/answers`). */
 export { answerFor, readAnswered, stillAnswered, type Answered } from 'kehikot-agent-kit/page/answers'
+
+/** Where the other process is, in a few words: "in a terminal or an editor (process 80229)". */
+function heldWhere(program: string, there: Elsewhere | null): string {
+  const process = there?.pid ? ` (process ${there.pid})` : ''
+  if (there?.kind === 'interactive') return `in a terminal or an editor${process}`
+  return `in another ${program} process${process}`
+}
+
+/** The quiet line after "Leave it": where the conversation is, and that nothing was started here. */
+export function leftSaid(program: string, label: string, there: Elsewhere | null): string {
+  const which = label ? `“${label}”` : 'This conversation'
+  return `${which} is open ${heldWhere(program, there)}. Nothing was started here.`
+}
+
+/** The two plain actions beside that line. */
+export const COPY_HERE = 'Open a copy'
+export const NEW_HERE = 'Start a new conversation'

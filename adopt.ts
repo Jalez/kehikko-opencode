@@ -87,7 +87,7 @@ export interface AdoptNeeds {
   /** The record changed under a project: the page and the lists are told (`Runs.told`). */
   told(projectPath: string, assigned?: { key: string; session: string }): void
   /** Start a new conversation fed a brief (`Runs.startTask`), its run under `id` when given (what `start` answered). */
-  start(projectPath: string, place: NamedPlace, brief: string, title: string, id?: string, step?: TaskStep, prepare?: boolean, folder?: string | null): Promise<{ ok: true; session: string } | { ok: false; why: string }>
+  start(projectPath: string, place: NamedPlace, brief: string, title: string, id?: string, step?: TaskStep, prepare?: boolean, folder?: string | null, placeless?: boolean): Promise<{ ok: true; session: string } | { ok: false; why: string }>
   /** Stop a task started here (`Runs.stopTask`): by the id `start` answered, or the conversation's. */
   stop(session: string): AgentTaskStopResult
   /** Where `tasks.report` goes, for a test (the host this module was started by, otherwise). */
@@ -230,7 +230,8 @@ export async function bring(asked: { project: string; session: string; to: Conve
     return result('brought', { resumed })
   }
   const place = placeOfConversation(asked.to)
-  const written = assign(project, place, session)
+  /* The place it leaves lets it go (#817): its Inbox line and its container follow it. */
+  const written = assign(project, place, session, { leaving: now.key })
   if (!written.ok) return result('declined', { why: written.error })
   /* Its token, so the doors of a session this module gives them to know its place now (as `/kehikot-here`). */
   tokenFor(project, session, freshToken)
@@ -262,7 +263,7 @@ export async function start(asked: { project: string; brief: string; place: Conv
   return acceptTask(
     id,
     async () => {
-      const started = await needs.start(root.value, placeOfConversation(asked.place), asked.brief, asked.title, id, asked.step, asked.prepare === true, where.folder)
+      const started = await needs.start(root.value, placeOfConversation(asked.place), asked.brief, asked.title, id, asked.step, asked.prepare === true, where.folder, asked.place === null)
       return started.ok ? { ok: true, conversation: started.session } : { ok: false, why: started.why.slice(0, LIMITS.REASON) }
     },
     { module: ID, ...needs.report, log: needs.report?.log ?? ((line) => console.log(`opencode: ${line}`)) },

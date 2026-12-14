@@ -50,6 +50,7 @@ describe('the page', () => {
       'dist/page/place.js',
       'dist/page/session-view.js',
       'dist/page/settle-size.js',
+      'dist/page/terminal-view.js',
       'dist/page/told.js',
     ])
     expect(modules.filter((id) => id.endsWith('/kehikot-module-protocol/dist/client/mailbox.js')).length).toBe(1)

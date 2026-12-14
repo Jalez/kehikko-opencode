@@ -13,6 +13,7 @@ import { answers } from './view/answers.ts'
 import type { State } from '../program.ts'
 import { api as realApi, type Api } from './api.ts'
 import { NoConversationBar } from './view/bar.tsx'
+import { sameItems, sameListing } from './view/again.ts'
 import { ToldPanel } from './view/told.tsx'
 import type { Told } from './api.ts'
 import { DISCONNECT, MAKE_OWN, NOT_CONNECTED, NOT_OPENED, RESUME, TOLD, VIEW, asksLive, connected, disconnectedLine, itemSession, landingStep, resumeToggle, showStep, viewHeader, NEW } from './view/conversations.ts'
@@ -35,9 +36,13 @@ import {
   relinked,
   standing,
   standingWords,
+  LEFT_OUT,
   surplus,
   type Standing as Place,
   type View,
+  COPY_HERE,
+  NEW_HERE,
+  leftSaid,
 } from './view/places.ts'
 import { TerminalView, keyGate, type Said, type Standing } from './view/terminal-view.tsx'
 import { TaskView, taskSession } from './view/task-view.tsx'
@@ -61,6 +66,9 @@ const MOVED = 4002
 
 /** Try again: ask whether this module's own server is there now. The standing it reports is what redraws. */
 const knock = () => void probeServer()
+
+/** What a refused list says while Try again asks again. */
+export const TRYING = 'Trying…'
 
 /**
  * Which session this page was showing for a place, kept for as long as the
@@ -407,7 +415,7 @@ export function Sessions({
    */
   const [blocked, setBlocked] = useState<{ place: string; session: string; there: Elsewhere | null; left: boolean; copy?: true } | null>(null)
   /** What each view turned out to be: a view of a background session, a copy, or one resumed unchecked. */
-  const [hows, setHows] = useState<Record<number, { background?: Elsewhere; copyOf?: Elsewhere; unchecked?: 'too-old' | 'failed' }>>({})
+  const [hows, setHows] = useState<Record<number, { background?: Elsewhere; copyOf?: Elsewhere; unchecked?: 'too-old' | 'failed'; leftOut?: string[] }>>({})
   /**
    * Views whose session runs in a folder the project has since left (renamed or moved): where the
    * project is now, as the server said it, by view number. And the ones the person dismissed the
@@ -444,8 +452,13 @@ export function Sessions({
   /** This project's "Resume conversations cut off by a restart", by project; absent until read. */
   const [resume, setResume] = useState<{ project: string; on: boolean } | null>(null)
   const count = useRef(0)
-  /** The kehikot whose older entries this page has already asked the server to bring across to their key. */
+  /** The kehikot whose older entries this page has asked the server to bring across to their key, and those it did. */
   const brought = useRef(new Map<string, Promise<void>>())
+  const rekeyed = useRef(new Set<string>())
+  /** Try again pressed, and its asking not answered yet: "Trying…", with what was refused still under it. */
+  const [trying, setTrying] = useState(false)
+  const tryingNow = useRef(trying)
+  tryingNow.current = trying
   const standingOn = useRef(at)
   standingOn.current = at
 
@@ -463,9 +476,18 @@ export function Sessions({
       const { state: _was, since: _when, ...rest } = metered
       return said.state ? { ...rest, state: said.state, since: said.since } : rest
     }
-    return { ...read, sessions: read.sessions.map(now), others: read.others.map(now) }
+    /* The project's others are carried as read: nothing here draws what they are doing (`connected` reads this place's own). */
+    return { ...read, sessions: read.sessions.map(now) }
   }, [read, states, contexts])
   const view = id !== null ? (views.find((one) => one.n === shownBy[id]) ?? null) : null
+  /*
+   * The conversations whose state and context this page draws: this place's, and the one on screen. The feed says
+   * every running conversation's news, and in a project with hundreds of spaces nearly all of it is about others:
+   * drawing the whole page again for each of those made what was typed wait. Their news is let pass; the list
+   * carries their state whenever it is read again.
+   */
+  const drawn = useRef<ReadonlySet<string>>(new Set())
+  drawn.current = new Set([...(read?.sessions.map((one) => one.id) ?? []), ...(views.flatMap((one) => (one.session ? [one.session] : [])))])
   if (goTo) goTo.view.current = view?.session ?? null
 
   /* The canvas moved, or something changed that the list should reflect. */
@@ -475,7 +497,9 @@ export function Sessions({
   useEffect(() => {
     if (!project || !key) return
     let live = true
-    setRefusal(null)
+    /* Another place, or the list asked again: what was refused is not this answer — except on Try again, where it
+       stays under "Trying…" until the new answer replaces it. */
+    if (!tryingNow.current) setRefusal(null)
     /*
      * A host that names the kehikko by key: before the first read of a place
      * on it, what an older release filed under its row number is brought
@@ -489,17 +513,34 @@ export function Sessions({
     let ready: Promise<void> = Promise.resolve()
     if (on && keyed) {
       const which = `${project}\n${keyed}\n${on.kehikkoName}`
-      const asked = brought.current.get(which) ?? api.rekey(project, { key: keyed, name: on.kehikkoName, ...(on.kehikkoId === null ? {} : { id: on.kehikkoId }) })
-      if (!brought.current.has(which)) {
+      const known = brought.current.get(which)
+      const asked = known ?? api.rekey(project, { key: keyed, name: on.kehikkoName, ...(on.kehikkoId === null ? {} : { id: on.kehikkoId }) })
+      if (!known) {
         brought.current.set(which, asked)
-        asked.catch(() => brought.current.delete(which))
+        /* Only an asking that went through is kept; one that failed is let go, so the next read asks again. */
+        asked.then(
+          () => rekeyed.current.add(which),
+          () => brought.current.get(which) === asked && brought.current.delete(which),
+        )
       }
       ready = asked
     }
     ready
       .then(() => api.place(project, key, projectId))
-      .then((value) => live && setListing({ id: placeId({ projectPath: project, projectId, key }), value }))
-      .catch((error: unknown) => live && setRefusal(error instanceof Error ? error.message : String(error)))
+      .then((value) => {
+        if (!live) return
+        const read = placeId({ projectPath: project, projectId, key })
+        /* The same list read again is the same value: nothing below it is drawn again for a read that changed nothing. */
+        setListing((was) => (was && was.id === read && sameListing(was.value, value) ? was : { id: read, value }))
+        setRefusal(null)
+        setTrying(false)
+      })
+      .catch((error: unknown) => {
+        if (!live) return
+        /* The server's own sentence, the host's when it was the host that refused (`ask` reads it from the answer). */
+        setRefusal(error instanceof Error ? error.message : String(error))
+        setTrying(false)
+      })
     return () => {
       live = false
     }
@@ -556,6 +597,16 @@ export function Sessions({
     setStandings(({ [one.n]: _gone, ...rest }) => rest)
     setHows(({ [one.n]: _was, ...rest }) => rest)
     setMoves(({ [one.n]: _moved, ...rest }) => rest)
+  }
+
+  /**
+   * Try again, on a refused list: "Trying…" until the new answer, and never waiting on an earlier asking — one that
+   * failed, or one still hanging from before the refusal, is let go and asked afresh; only one that went through is kept.
+   */
+  const tryAgain = () => {
+    for (const which of [...brought.current.keys()]) if (!rekeyed.current.has(which)) brought.current.delete(which)
+    setTrying(true)
+    setAgain((n) => n + 1)
   }
 
   /** Put a session on screen for this place: null is a new one. `copy` is a person's answer to "it is open elsewhere". */
@@ -713,7 +764,9 @@ export function Sessions({
       return
     }
     if (heard.moved !== undefined) setMoves((all) => ({ ...all, [one.n]: heard.moved ?? null }))
-    if (heard.opened) setHows((all) => ({ ...all, [one.n]: { background: heard.background, copyOf: heard.copyOf, unchecked: heard.unchecked } }))
+    if (heard.folders) setRefolded((all) => ({ ...all, [one.n]: heard.folders === 'changed' }))
+    else if (heard.opened) setRefolded((all) => ({ ...all, [one.n]: false }))
+    if (heard.opened) setHows((all) => ({ ...all, [one.n]: { background: heard.background, copyOf: heard.copyOf, unchecked: heard.unchecked, leftOut: heard.leftOut } }))
     if (heard.typed || heard.exists) setViews((all) => all.map((each) => (each.n === one.n && !each.kept ? { ...each, kept: true } : each)))
     const session = heard.session
     if (session) {
@@ -752,13 +805,19 @@ export function Sessions({
     return api.feed(framed, {
       /* The feed (re)opened: the server keeps what this page shows only while it is open. */
       attached: () => tellShowing.current(),
-      state: (stated) => setStates((all) => ({ ...all, [stated.session]: { state: stated.state, since: stated.since } })),
+      /* Only the conversations this page draws (`drawn`): news of the project's others changes nothing here. */
+      state: (stated) => {
+        if (drawn.current.has(stated.session)) setStates((all) => ({ ...all, [stated.session]: { state: stated.state, since: stated.since } }))
+      },
       /* A running session's context changed: what its line in the View menu says. */
-      context: (metered) => setContexts((all) => ({ ...all, [metered.session]: metered.context })),
+      context: (metered) => {
+        if (drawn.current.has(metered.session)) setContexts((all) => ({ ...all, [metered.session]: metered.context }))
+      },
       /* The server writes the whole list and says it again on every change and on arrival; this only
-         passes it on. The client drops an identical one and sends nothing to a host without the method. */
+         passes it on. The client drops an identical one and sends nothing to a host without the method.
+         An identical list is not drawn again here either. */
       activity: (items) => {
-        setDoings(items as ActivityItem[])
+        setDoings((was) => (sameItems(was, items as ActivityItem[]) ? was : (items as ActivityItem[])))
         told.current.hosted?.activity?.(items)
       },
       /* The project's record changed: the list is read again. When it was `/kehikot-here` connecting a
@@ -855,6 +914,14 @@ export function Sessions({
     setDoorsNow(null)
     void api.restart(viewed, 'doors').catch(() => {})
   }
+  /* The project's other folders changed since the session on screen started (folders.ts): they apply when it restarts. */
+  const [refolded, setRefolded] = useState<Record<number, boolean>>({})
+  const foldersLine = Boolean(view && refolded[view.n])
+  const restartForFolders = () => {
+    if (!viewed || !view || !api.restart || working) return
+    setRefolded((all) => ({ ...all, [view.n]: false }))
+    void api.restart(viewed, 'folders').catch(() => {})
+  }
   const restartHere = () => {
     const session = view?.session
     if (!session || !api.restart || working) return
@@ -890,7 +957,7 @@ export function Sessions({
      screen — what it is besides this module's own — is the footer's, and the header only chooses. */
   const drawsFooter = hosted?.drawsFooter === true
   const items = useMemo<HeaderItemInput[]>(
-    () => (usable ? [...viewHeader({ rows: worded, own: here ? here.own : undefined, viewing: view?.session ?? null, viewingLabel: label, viewingElsewhere: Boolean(how) && how?.word !== 'unchecked', now: Date.now() }), ...resumeToggle(resumeOn)] : []),
+    () => (usable ? [...viewHeader({ rows: worded, own: here ? here.own : undefined, viewing: view?.session ?? null, viewingLabel: label, viewingElsewhere: Boolean(how) && how?.word !== 'unchecked' && how?.word !== LEFT_OUT, now: Date.now() }), ...resumeToggle(resumeOn)] : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [usable, JSON.stringify(worded.map((one) => [one.id, one.label, one.state ?? '', one.lastActive, one.running, one.elsewhere ?? null, one.as ?? null])), here?.own, view?.session, label, how?.word, resumeOn],
   )
@@ -946,6 +1013,7 @@ export function Sessions({
         : null,
     moved: terminal && view && movedTo && !ended && !cover ? { to: movedTo, notMoved, working, canRestart: Boolean(view.session && api.restart) } : null,
     doors: terminal && view && doorsLine && !ended && !cover ? { added: doorsLine.added, removed: doorsLine.removed, working } : null,
+    folders: terminal && view && foldersLine && !ended && !cover ? { working } : null,
     ended: terminal && ended && !cover && view ? { why: ended.why } : null,
     installFailed: installing?.failed && !cover && here ? { failed: installing.failed, log } : null,
   }
@@ -985,6 +1053,12 @@ export function Sessions({
       const was = view ? moves[view.n] : null
       if (!view || !was) return 'There is nothing to dismiss.'
       setDismissed((all) => ({ ...all, [view.n]: was }))
+      return true
+    }
+    if (item === FOOT.RESTART_FOLDERS) {
+      if (!footState.folders) return 'The session has the folders set now already.'
+      if (working) return WORKING
+      restartForFolders()
       return true
     }
     if (item === FOOT.RESTART_DOORS) {
@@ -1091,9 +1165,13 @@ export function Sessions({
 
       {toldOpen && toldOpen.session === (view?.session ?? null) && <ToldPanel told={toldOpen.told} error={toldOpen.error} onClose={() => setToldOpen(null)} />}
 
-      {!cover && at && refusal && !view && (
-        <Cover state="refused" name={NAME} detail={refusal} onRetry={() => setAgain((n) => n + 1)} />
-      )}
+      {!cover && at && refusal && !view && (trying ? (
+        <Cover state="loading" name={NAME} detail={refusal}>
+          {TRYING}
+        </Cover>
+      ) : (
+        <Cover state="refused" name={NAME} detail={refusal} onRetry={tryAgain} />
+      ))}
 
       {/* No conversation is connected to this kehikko yet: one slim line above OpenCode — the new one
           started here becomes its own once spoken to, and one started elsewhere is connected by
@@ -1150,16 +1228,18 @@ export function Sessions({
         </div>
       )}
 
-      {/* "Leave it": nothing was started and nothing is on screen. The place opens nothing by itself until
-          the canvas moves; the View menu, or a copy, is the person's. */}
+      {/* "Leave it": nothing was started and nothing is on screen. One quiet line says where the
+          conversation is, with two plain actions; the place opens nothing by itself while the same
+          process has it. */}
       {leftAlone && here && stuck && (
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-4" data-left-alone>
-          <Cover state="empty" name={NAME}>
-            {`${stuckLabel ? `“${brief(stuckLabel, 60)}”` : 'This conversation'} stays open in the other ${here.program.name} process. Nothing was started here.`}
-          </Cover>
-          <Button size="sm" variant="outline" className="h-7 px-3 text-xs" title={COPY.means} onClick={() => copyHere(stuck)}>
-            {COPY.word}
-          </Button>
+        <div className="text-muted-foreground flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 py-2 text-xs" data-left-alone>
+          <span className="min-w-0">{leftSaid(here.program.name, stuckLabel ? brief(stuckLabel, 60) : '', stuck.there)}</span>
+          <button type="button" className="hover:text-foreground underline-offset-2 hover:underline" data-left-action="copy" title={COPY.means} onClick={() => copyHere(stuck)}>
+            {COPY_HERE}
+          </button>
+          <button type="button" className="hover:text-foreground underline-offset-2 hover:underline" data-left-action="new" onClick={() => open(null, false, true)}>
+            {NEW_HERE}
+          </button>
         </div>
       )}
 
@@ -1310,6 +1390,23 @@ export function Sessions({
             disabled={working}
             title={working ? 'It is working. Restart it when it is idle.' : 'Ends this session and resumes it with the doors of this kehikko now'}
             onClick={restartForDoors}
+          >
+            Restart
+          </Button>
+        </div>
+      )}
+
+      {/* The person changed the project's other folders while this session ran: it has the old ones until it restarts. */}
+      {!drawsFooter && terminal && view && foldersLine && !ended && !cover && (
+        <div className="flex items-center justify-between gap-2 border-t px-2 py-1" role="status" data-folders>
+          <span className="text-muted-foreground min-w-0 text-[11px]">The folders sessions may work in changed. That applies when the session restarts.</span>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-6 shrink-0 px-2 text-xs"
+            disabled={working}
+            title={working ? 'It is working. Restart it when it is idle.' : 'Ends this session and resumes it with the folders set now'}
+            onClick={restartForFolders}
           >
             Restart
           </Button>

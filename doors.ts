@@ -107,7 +107,7 @@ export const HOST_DOOR = hostDoor(() => {
     sessionOf: (asked) => runs.sessionOf(asked),
     rehome: (session, place) => runs.rehome(session, place),
     told: (projectPath, assigned) => runs.told(projectPath, assigned),
-    start: (projectPath, place, brief, title, id, step, prepare, folder) => runs.startTask(projectPath, place, brief, title, id, step, prepare, folder),
+    start: (projectPath, place, brief, title, id, step, prepare, folder, placeless) => runs.startTask(projectPath, place, brief, title, id, step, prepare, folder, placeless),
     stop: (session) => runs.stopTask(session),
   }
 })
@@ -143,6 +143,7 @@ const settings = settingsDoor({
     const issue = settingIssue(key, value)
     if (issue) return issue
     const written = writeSettings(root.value, { ...readSettings(root.value), [key]: value })
+    if (written.ok) theRuns().settingsSaved(root.value)
     return written.ok ? null : written.error
   },
 })
@@ -415,7 +416,7 @@ export async function listing(
     const kept = Object.hasOwn(read.value.sessions, id) ? read.value.sessions[id] : undefined
     const keptAt = kept?.lastActive ? Date.parse(kept.lastActive) : NaN
     const said = known.get(id)
-    const label = runs.titled(id, said) || run?.label || kept?.label || ''
+    const label = runs.titled(id, said, kept) || run?.label || kept?.label || ''
     return {
       id,
       label,
@@ -800,11 +801,12 @@ export async function answer(
      module delivers to the conversations it runs there that have messages waiting (`messageDelivery`).
      The knock grants nothing: what a session may read is the host's to say when this module asks. */
   if (path === DELIVER_PATH)
-    return deliveryReply(method, body, async (project) => {
+    return deliveryReply(method, body, async (project, knock) => {
       /* A session in a turn asks at its next tool call (#558); one at its prompt is typed to, as before. */
       const root = projectRoot(project)
       theRuns().between.knocked(root.ok ? root.value : project)
-      return (await theRuns().delivery?.tick()) ?? 0
+      /* Only the sessions the knock names are asked about (protocol 2.162.0); none named, every one. */
+      return (await theRuns().delivery?.tick(knock.sessions)) ?? 0
     })
 
   /* `/kehikot-here`, typed by a person in an OpenCode conversation (see here.ts): the session's
@@ -908,6 +910,8 @@ export async function answer(
       if (issue) return bad(issue)
     }
     const written = writeSettings(project, { ...readSettings(project), ...Object.fromEntries(change) })
+    const root = projectRoot(project)
+    if (written.ok && root.ok) theRuns().settingsSaved(root.value)
     return written.ok ? ok({ ok: true, settings: written.value }) : bad(written.error)
   }
 
@@ -924,7 +928,7 @@ export async function answer(
   if (path === '/api/restart' && method === 'POST') {
     const id = typeof body?.session === 'string' ? body.session : ''
     if (!PROGRAM.isId(id)) return bad('that is not a session id')
-    const done = theRuns().restartIn(id, body?.why === 'doors' ? 'doors' : 'moved')
+    const done = theRuns().restartIn(id, body?.why === 'doors' ? 'doors' : body?.why === 'folders' ? 'folders' : 'moved')
     return done === true ? ok({ ok: true }) : bad(done, 409)
   }
 

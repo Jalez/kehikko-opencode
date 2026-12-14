@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { activityItemsSchema } from 'kehikot-module-protocol'
 import { CANT_TELL } from 'kehikot-agent-kit/serve/needs-you'
 
-import { activityRows, movedWord, waitingOf, type Run } from '../live.ts'
+import { activityRows, waitingOf, type Run } from '../live.ts'
 import { born, recordedFolder, readPlaces } from '../record.ts'
 
 /*
@@ -60,10 +60,5 @@ describe('the folder a conversation runs in', () => {
     } finally {
       rmSync(project, { recursive: true, force: true })
     }
-  })
-
-  test('a run in its worktree has not moved; one whose project was renamed has', () => {
-    expect(movedWord({ projectPath: '/p', cwd: '/p-wt', folder: '/p-wt' }).moved).toBeNull()
-    expect(movedWord({ projectPath: '/q', cwd: '/p', folder: null }).moved).toBe('/q')
   })
 })
