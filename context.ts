@@ -7,7 +7,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { checkToolCall, checkoutOf } from 'kehikot-module-protocol/serve'
-import { NOTICE_LIMITS, type BoardTold, CLI_TOOLS, doorCarriesPlace, guardSays, toolReading, researchLine, sessionNotes, subagentNotes, type NotesPlace, type NotesTold, type PlacedGuard, type WorkQueue } from 'kehikot-module-protocol'
+import { NOTICE_LIMITS, type BoardTold, doorCarriesPlace, guardSays, toolReading, researchLine, sessionNotes, subagentNotes, type NotesPlace, type NotesTold, type PlacedGuard, type WorkQueue } from 'kehikot-module-protocol'
 
 import type { DoorsAsked, HostPlace } from './doorConfig.ts'
 import { ID } from './manifest.ts'
@@ -16,6 +16,7 @@ import type { Program } from './program.ts'
 import { BOOT, restartedSince } from './restarted.ts'
 import { restartNote, unguardedSaid } from './workQueue.ts'
 import { kitSkills, skillsText } from './skills.ts'
+import { CLI, GUARDED_TOOLS } from './tools.ts'
 import { PLACE_TOKEN, born, byToken, homeOf, isPlaceless, placeAt, projectRoot, readPlaces, readSettings, type NamedPlace, type Places } from './record.ts'
 
 /**
@@ -471,19 +472,8 @@ export const GUARDS_FRESH_MS = 30_000
  */
 export type GuardAnswer = { action: 'rewrite'; command: string; field: string; says: string } | { action: 'deny'; says: string }
 
-/** This CLI's name in the protocol's table of agent CLIs' tools. */
-export const CLI = 'opencode'
-
-/**
- * The tools the plugin asks about, and the only keys of their args it sends (`kehikot/tools.json` in
- * the session's kit): every OpenCode tool the protocol's table says a guard kind holds
- * (`CLI_TOOLS.opencode`: `bash`, and the file tools at protocol 2.80.0), each with the keys that table
- * reads — the command, the file path, the patch. A tool or key the table gains later reaches the plugin
- * on the next protocol pin; nothing else of a tool's input leaves OpenCode.
- */
-export const GUARDED_TOOLS: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
-  Object.entries(CLI_TOOLS[CLI]).map(([tool, reading]) => [tool, reading.kind === 'shell' ? [reading.command, ...(reading.env ? [reading.env] : [])] : 'patch' in reading ? [reading.patch] : [...reading.paths]]),
-)
+/* In `tools.ts` (no import cycle with `skills.ts`), said here too for the files that import them from here. */
+export { CLI, GUARDED_TOOLS }
 
 /** What the answer reads of this computer: the home folder for `~/` patterns, and which kind of git checkout a file is in (`checkoutOf`). */
 export interface EditFiles {

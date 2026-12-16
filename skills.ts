@@ -8,7 +8,7 @@ import { writeWhenChanged, type TextFiles } from 'kehikot-agent-kit/record/quiet
 
 import { configDirOf, mcpOf, type SessionDoor } from './doorConfig.ts'
 import { ID, PREFERRED_PORT } from './manifest.ts'
-import { GUARDED_TOOLS } from './context.ts'
+import { GUARDED_TOOLS } from './tools.ts'
 import { PLACE_TOKEN } from './record.ts'
 import { stableAddress } from './restarted.ts'
 import { DEFAULTS, permissionOf, type Settings, type SpaceRunRule } from './settings.ts'
