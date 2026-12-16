@@ -43,6 +43,7 @@ describe('the page', () => {
       'dist/page/answers.js',
       'dist/page/elsewhere.js',
       'dist/page/frames.js',
+      'dist/page/held-output.js',
       'dist/page/input.js',
       'dist/page/keep-last.js',
       'dist/page/land-on.js',
