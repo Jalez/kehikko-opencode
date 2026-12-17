@@ -14,12 +14,13 @@ import { api as realApi, type Api } from './api.ts'
 import { NoConversationBar } from './view/bar.tsx'
 import { ToldPanel } from './view/told.tsx'
 import type { Told } from './api.ts'
-import { DISCONNECT, MAKE_OWN, NOT_CONNECTED, NOT_OPENED, RESUME, TOLD, VIEW, asksLive, connected, disconnectedLine, itemSession, landingStep, resumeToggle, showStep, viewHeader, NEW } from './view/conversations.ts'
+import { DISCONNECT, MAKE_OWN, UNTITLED, NOT_CONNECTED, NOT_OPENED, RESUME, TOLD, VIEW, asksLive, connected, disconnectedLine, itemSession, landingStep, resumeToggle, showStep, viewHeader, NEW } from './view/conversations.ts'
 import type { Landed } from 'kehikot-agent-kit/page/land-on'
 import { onOpenedLand } from 'kehikot-agent-kit/page/session-view'
 import { ElsewhereQuestion } from 'kehikot-agent-kit/page/elsewhere'
 import { answers as keptAnswers } from 'kehikot-agent-kit/page/answers'
 import { useSessionsCore, type SessionsTypes } from 'kehikot-agent-kit/page/sessions-core'
+import { WORKING_ELSEWHERE, workingItem, workingPress } from 'kehikot-agent-kit/page/working-elsewhere'
 import { FOOT, SAID_MS, WORKING, footerItems, type FooterState } from './view/footer.ts'
 import { ContextLine } from './view/meter.tsx'
 import {
@@ -547,9 +548,9 @@ export function Sessions({
      screen — what it is besides this module's own — is the footer's, and the header only chooses. */
   const drawsFooter = hosted?.drawsFooter === true
   const items = useMemo<HeaderItemInput[]>(
-    () => (usable ? [...viewHeader({ rows: worded, own: here ? here.own : undefined, viewing: view?.session ?? null, viewingLabel: label, viewingElsewhere: Boolean(how) && how?.word !== 'unchecked' && how?.word !== LEFT_OUT, now: Date.now() }), ...resumeToggle(resumeOn)] : []),
+    () => (usable ? [...viewHeader({ rows: worded, own: here ? here.own : undefined, viewing: view?.session ?? null, viewingLabel: label, viewingElsewhere: Boolean(how) && how?.word !== 'unchecked' && how?.word !== LEFT_OUT, now: Date.now() }), ...workingItem(worded, view?.session ?? null, states, UNTITLED), ...resumeToggle(resumeOn)] : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [usable, JSON.stringify(worded.map((one) => [one.id, one.label, one.state ?? '', one.lastActive, one.running, one.elsewhere ?? null, one.as ?? null])), here?.own, view?.session, label, how?.word, resumeOn],
+    [usable, JSON.stringify(workingItem(worded, view?.session ?? null, states, UNTITLED)), JSON.stringify(worded.map((one) => [one.id, one.label, one.state ?? '', one.lastActive, one.running, one.elsewhere ?? null, one.as ?? null])), here?.own, view?.session, label, how?.word, resumeOn],
   )
   useEffect(() => {
     hosted?.header(items)
@@ -735,6 +736,14 @@ export function Sessions({
       if (item === TOLD) {
         if (!session || !on || !at || !api.told) return 'There is no conversation of this kehikko’s on screen.'
         showTold(session)
+        return true
+      }
+      if (item === WORKING_ELSEWHERE) {
+        /* Another conversation of this place is working (the kit's `page/working-elsewhere`): put on screen the one
+           working now, at the press. What was on screen stays until this press. */
+        const to = workingPress(worded, session, states)
+        if ('why' in to) return to.why
+        open(to.open)
         return true
       }
       if (item === MAKE_OWN) {

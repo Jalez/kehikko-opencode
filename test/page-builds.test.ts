@@ -55,6 +55,7 @@ describe('the page', () => {
       'dist/page/settle-size.js',
       'dist/page/terminal-view.js',
       'dist/page/told.js',
+      'dist/page/working-elsewhere.js',
     ])
     expect(modules.filter((id) => id.endsWith('/kehikot-module-protocol/dist/client/mailbox.js')).length).toBe(1)
     /* The kit's components carry their own classes (`@source` in index.css): the told panel's are in the stylesheet. */
