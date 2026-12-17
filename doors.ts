@@ -1,3 +1,4 @@
+import { saidVars } from './posting.ts'
 import { inRecordedFolders } from './runFolder.ts'
 import { waitingWords } from 'kehikot-agent-kit/serve/needs-you'
 import { PLACE_FACTS_PARAM, PROJECT_ID, doorContext, doorSpace, epicPartsOf, manifestSchema, readTellFinished, tellFinishedTool, type Manifest } from 'kehikot-module-protocol'
@@ -848,7 +849,7 @@ export async function answer(
      written. */
   if (path === '/api/guard') {
     if (method !== 'POST') return bad('this door takes POST', 405)
-    const said = await theRuns().guard((query.get('session') ?? '').slice(0, 64), ticket, body, query.get('direct') === '1')
+    const said = await theRuns().guard((query.get('session') ?? '').slice(0, 64), ticket, body, query.get('direct') === '1', { sure: query.get('posts') === '1', vars: saidVars(query) })
     /* The session's guards cannot be known yet (Kehikot is restarting): the plugin asks again rather than let the command through unguarded. */
     if (said === 'unknown') return { status: 503, body: { ok: false, error: 'Kehikot is not answering yet; ask again in a moment.' } }
     return said ? { status: 200, body: null, raw: { bytes: JSON.stringify(said), type: 'application/json' } } : { status: 204, body: null }
