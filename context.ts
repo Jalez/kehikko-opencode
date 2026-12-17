@@ -8,7 +8,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { checkToolCall, checkoutOf } from 'kehikot-module-protocol/serve'
-import { NOTICE_LIMITS, type BoardTold, doorCarriesPlace, guardSays, toolReading, researchLine, sessionNotes, subagentNotes, type NotesPlace, type NotesTold, type PlacedGuard, type WorkQueue } from 'kehikot-module-protocol'
+import { NOTICE_LIMITS, type BoardTold, doorCarriesPlace, guardSays, toolReading, sessionNotes, subagentNotes, type NotesPlace, type NotesTold, type PlacedGuard, type WorkQueue } from 'kehikot-module-protocol'
 
 import type { DoorsAsked, HostPlace } from './doorConfig.ts'
 import { ID } from './manifest.ts'
@@ -151,13 +151,6 @@ const FILE_EVERY = 500
  */
 export const SELF = { module: ID, name: 'OpenCode', door: 'kehikko-opencode' } as const
 
-/**
- * What a session is told about "Research complete" (research.ts): how it says that a finished turn,
- * or a subagent's, was research. An explorer subagent, or one whose task reads as research, is
- * noticed anyway.
- */
-export const RESEARCH_LINE = researchLine(SELF)
-
 export function readTold(file: string): Told | null {
   try {
     const said = JSON.parse(readFileSync(file, 'utf8')) as { key?: unknown; version?: unknown; modules?: unknown; absent?: unknown; names?: unknown; said?: unknown; kehikkoSkills?: unknown; lines?: unknown; act?: unknown; versions?: unknown; host?: unknown; board?: unknown }
@@ -212,11 +205,6 @@ function saidOf(raw: unknown): Said | null {
   const start = it ? text(it.start) : null
   if (!start) return null
   return { start, changes: Array.isArray(it!.changes) ? it!.changes.flatMap((one) => text(one) ?? []).slice(-SAID_CHANGES) : [] }
-}
-
-/** What the conversation behind a token was last told, in words, to show the person; null when nothing is kept. */
-export function toldWords(file: string): Said | null {
-  return readTold(file)?.said ?? null
 }
 
 function writeTold(file: string, told: Told): void {

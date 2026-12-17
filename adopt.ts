@@ -67,7 +67,6 @@ export const FIND_PATH = '/api/conversations/find'
 export const BRING_PATH = '/api/conversations/bring'
 export const START_PATH = '/api/tasks/start'
 export const STOP_PATH = '/api/tasks/stop'
-export const VIEW = '/app?session={session}'
 
 /** The most candidates one answer carries (`conversationsFindResult`). */
 const MOST = 20

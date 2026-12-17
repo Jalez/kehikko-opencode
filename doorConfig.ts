@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto'
-import { rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -313,13 +312,4 @@ export function mcpOf(doors: readonly SessionDoor[], secret: string | null = lau
 /** Where a session's folders are kept: this user's temporary folder, readable by this user alone. */
 export function configDirOf(base = tmpdir()): string {
   return join(base, `kehikot-opencode-${process.getuid?.() ?? 'user'}`)
-}
-
-export function removeConfig(file: string | null): void {
-  if (!file) return
-  try {
-    rmSync(file, { force: true })
-  } catch {
-    /* Gone already. */
-  }
 }

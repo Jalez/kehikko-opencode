@@ -6,6 +6,14 @@ record, page and doors, with `program.ts` answering for OpenCode and `plugin/ope
 standing where Codex's hooks stand. README.md says what it does and why, and what OpenCode can and
 cannot do here.
 
+## Behaviour is tested end to end
+
+- What the module does is tested by end-to-end scenarios against the real module, and by the shared
+  conformance in `test/agent-conformance.test.ts`. There are no unit or integration tests: new behaviour
+  comes with its scenario.
+- `test/` holds only the conformance and its stand-in (`test/stand-in/opencode`), the shared preload
+  (`test/setup.ts`), and checks of the checkout: rows, the agent kit's pin.
+
 ## The rules
 
 - **Nothing of OpenCode's is written.** Not `~/.config/opencode`, not a project's `.opencode`, not
@@ -27,7 +35,7 @@ cannot do here.
   subagent's task title, and for its guard the args of a guarded call the protocol's table reads — a
   shell command, an edit's file path, a patch — protocol 2.61.0/2.80.0, `/api/guard`, the tools and
   keys from `kehikot/tools.json`, `GUARDED_TOOLS`; never pick tools here), and speaks only to 127.0.0.1. A new word it posts goes in `WORDS`
-  (program.ts); `test/program.test.ts` checks the two agree.
+  (program.ts), and the plugin's words and `WORDS` must agree.
 - **OpenCode's database is read only**, with `/usr/bin/sqlite3 -readonly` (`sessionsQuery` in
   program.ts). Never `auth.json`.
 - **Project data** lives only in `<project>/.kehikot/opencode/` (`record.ts`, the protocol's
@@ -35,7 +43,7 @@ cannot do here.
 - **Tests never reach the real machine**: `test/setup.ts` points HOME, `XDG_DATA_HOME` (OpenCode's
   database), the registry and PATH at scratch. `test/stand-in/opencode` (a Bun script) imitates the
   CLI as read in the 1.19.5 source and loads the real plugin. No test calls a model provider.
-- **Never a browser on this Mac**; DOM tests use happy-dom.
+- **Never a browser on this Mac.**
 
 ## Releasing
 

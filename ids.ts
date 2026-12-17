@@ -5,7 +5,7 @@
  * server's and may read the disk (`node:fs`), and a page whose imports reach `node:*` is
  * neither built (`bun run build` refuses it, so `run.sh` falls back to Vite) nor run (Vite answers
  * `node:path` in a browser with a module that throws on first use, so the page never greets its
- * host). Nothing here imports anything. `test/page-builds.test.ts` holds the page to it.
+ * host). Nothing here imports anything.
  */
 
 export const ID = 'kehikot.opencode'

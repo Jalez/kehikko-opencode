@@ -1,4 +1,3 @@
-# A DOM for every test file, registered once, so a component test never runs
-# without a document.
+# The shared test preload, and a machine of the run's own (test/setup.ts).
 [test]
 preload = ["./test/setup.ts"]

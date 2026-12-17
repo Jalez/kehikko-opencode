@@ -123,7 +123,6 @@ export type Running = { known: true; active: Active[] } | { known: false; why: '
 
 /** What a session is doing, as far as its program says. */
 export type State = 'working' | 'needs-you' | 'finished'
-export const STATES: readonly State[] = ['working', 'needs-you', 'finished']
 
 /** One session as the program's own records describe it. */
 export interface Recorded {
