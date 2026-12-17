@@ -36,7 +36,7 @@ export const SPACE_RUN_YOURS = 'yours'
  * The one kind of OpenCode permission question a run for a space may have answered for it: an edit (`edit`,
  * which covers edit, write and patch). Never `bash`, `external_directory`, `doom_loop`, a web fetch or any other.
  */
-export const SPACE_RUN_ANSWERS = ['edit'] as const
+const SPACE_RUN_ANSWERS = ['edit'] as const
 
 /**
  * What the plugin of a run for a space answers for it, for a choice: the kinds of question answered "once".

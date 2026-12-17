@@ -17,8 +17,6 @@ import { settingValueIssue } from 'kehikot-module-protocol'
  * same file in every agent module, so that what one refuses, all refuse.
  */
 
-export const FOLDERS_KEY = 'folders'
-
 /** Folders that, with everything inside them, are the system's: never a session's workspace. */
 const SYSTEM = ['/System', '/Library', '/bin', '/sbin', '/usr', '/etc', '/dev', '/cores', '/Applications', '/private/etc', '/private/var/db', '/private/var/root']
 /** Folders too wide to hand over whole, though what is inside them may be fine. */
@@ -166,9 +164,3 @@ export function extraFolders(folders: readonly string[], projectPath: string): s
   const project = tidy(projectPath)
   return folders.filter((one) => folderIssue(one, { exists: true }) === null && !within(one, project))
 }
-
-/** The arguments for those folders: one `--add-dir` each. */
-export const folderFlags = (folders: readonly string[]): string[] => folders.flatMap((one) => ['--add-dir', one])
-
-/** Whether two lists of folders are the same, in order. */
-export const sameFolders = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((one, n) => one === b[n])

@@ -5,10 +5,8 @@ import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { GlobalRegistrator } from '@happy-dom/global-registrator'
-
 /**
- * A document, for the tests that render one — and a machine of their own.
+ * A machine of its own, for the run.
  *
  * Everything this module reads outside a project is pointed at a scratch
  * folder HERE, before any test file is imported, so that no test can read
@@ -18,9 +16,9 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
  * A test that wants an `opencode` puts the stand-in (`test/stand-in/opencode`)
  * on its PATH. No test reaches a model provider: the stand-in has none.
  */
-export const SCRATCH = mkdtempSync(join(tmpdir(), 'kehikko-opencode-test-'))
-export const HOME = join(SCRATCH, 'home')
-export const DATA = join(SCRATCH, 'data')
+const SCRATCH = mkdtempSync(join(tmpdir(), 'kehikko-opencode-test-'))
+const HOME = join(SCRATCH, 'home')
+const DATA = join(SCRATCH, 'data')
 mkdirSync(HOME, { recursive: true })
 mkdirSync(join(DATA, 'opencode'), { recursive: true })
 process.env.HOME = HOME
@@ -32,7 +30,7 @@ process.env.KEHIKOT_TEST_BUN = process.execPath
 process.env.KEHIKOT_MODULES_DIR = join(SCRATCH, 'modules')
 process.env.PATH = '/usr/bin:/bin'
 /* The places outside the home folder (Homebrew's prefixes) are looked for under an empty folder of the test's own: a Mac with this agent installed there finds nothing. */
-export const MACHINE = join(SCRATCH, 'machine')
+const MACHINE = join(SCRATCH, 'machine')
 mkdirSync(MACHINE, { recursive: true })
 process.env.KEHIKOT_OPENCODE_ROOT = MACHINE
 /* No host: a test that wants one stands one in. Port 9 refuses at once. */
@@ -43,5 +41,3 @@ delete process.env.KEHIKOT_OPENCODE_INSTALL_LINE
 delete process.env.KEHIKOT_OPENCODE_QUIET_MS
 /* The system's sqlite3 reads the scratch database (program.ts); `ps` is the system's. */
 if (!existsSync('/usr/bin/sqlite3')) throw new Error('these tests read a scratch OpenCode database with /usr/bin/sqlite3, which this machine does not have')
-
-GlobalRegistrator.register()

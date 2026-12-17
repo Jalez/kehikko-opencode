@@ -355,13 +355,13 @@ conversation), a subagent's `agent`, `type` and `task`, and a `Usage` report's n
 ## Checks
 
 ```bash
-bun test
+bun test            # the shared agent conformance against the real door, and the checks of the checkout
 bun run typecheck
 bun run build
 ```
 
-The tests give themselves a machine of their own (`test/setup.ts`): a scratch home, OpenCode data
-folder (and database), registry and PATH. They need `/usr/bin/sqlite3`.
+There are no unit or integration tests. The run gives itself a machine of its own (`test/setup.ts`): a
+scratch home, OpenCode data folder (and database), registry and PATH. It needs `/usr/bin/sqlite3`.
 
 ## Served ready-built
 
