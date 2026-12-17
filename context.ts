@@ -331,7 +331,7 @@ export async function context(asked: { event: string; session: string; token: st
   const key = place ? placeKey(place) : null
 
   const kehikko = place?.kehikko && 'key' in place.kehikko ? place.kehikko.key : null
-  const answer = place ? await needs.host({ projectPath, projectId: started.projectId, token, kehikko, notices: true }).catch(() => null) : null
+  const answer = place ? await needs.host({ projectPath, projectId: started.projectId, token, kehikko, messages: true, notices: true }).catch(() => null) : null
   const hostDoor = answer?.doors.find((door) => door.module === 'kehikko')?.name ?? null
   /* The guards of the modules placed there (protocol 2.61.0), for the shell tool: asked anyway, kept fresh at every prompt. */
   if (answer) needs.keepGuards?.(token, answer.guards ?? [])

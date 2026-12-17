@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { MESSAGE_TOOL_NAMES, forgetMessageHosts } from 'kehikot-module-protocol/serve'
 
 import { MANIFEST, answer } from '../doors.ts'
-import { hostPlace } from '../doorConfig.ts'
+import { hostDoors, hostPlace } from '../doorConfig.ts'
 import { ID } from '../manifest.ts'
 
 /**
@@ -86,10 +86,13 @@ describe('messages between agent sessions', () => {
       }) as unknown as typeof fetch
     const env = { KEHIKOT_ORIGINS: 'http://127.0.0.1:4999' }
     const asked = { projectPath: '/p', projectId: null, token: TOKEN, kehikko: null }
-    const now = await hostPlace(asked, { env, fetch: host({ messages: [message, { nonsense: true }], messagesMore: 2 }) })
+    const now = await hostPlace({ ...asked, messages: true }, { env, fetch: host({ messages: [message, { nonsense: true }], messagesMore: 2 }) })
     expect(body.messages).toBe(true)
     expect(now?.messages?.map((one) => one.body)).toEqual(['hello'])
     expect(now?.messagesMore).toBe(2)
+    /* An ask for anything else leaves them waiting: counted delivered to one that throws them away, they were never seen. */
+    await hostDoors(asked, { env, fetch: host({}) })
+    expect(body.messages).toBe(false)
     const older = await hostPlace(asked, { env, fetch: host({}) })
     expect(older?.messages).toBeNull()
     expect(older?.messagesMore).toBe(0)

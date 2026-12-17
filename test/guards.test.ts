@@ -200,7 +200,7 @@ describe('the host’s answer (hostPlace)', () => {
 
   test('guards parsed (a bad one dropped), null from a host too old to say; messages asked unless told not to', async () => {
     const bodies: Record<string, unknown>[] = []
-    const now = await hostPlace(asked, { env, fetch: host({ guards: [QUEUE, { module: 'kehikot.x', name: 'X', guard: { id: 'bad' } }] }, bodies) })
+    const now = await hostPlace({ ...asked, messages: true }, { env, fetch: host({ guards: [QUEUE, { module: 'kehikot.x', name: 'X', guard: { id: 'bad' } }] }, bodies) })
     expect(now?.guards).toEqual([QUEUE])
     expect(bodies[0]?.messages).toBe(true)
     const older = await hostPlace({ ...asked, messages: false }, { env, fetch: host({}, bodies) })
