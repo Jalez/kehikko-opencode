@@ -21,7 +21,7 @@ import { PREPARE_SAYS } from 'kehikot-module-protocol'
 import { restartOf, resumeLine } from 'kehikot-module-protocol'
 import type { RunSockets } from 'kehikot-module-protocol/run'
 import { workFactsOf, askHost, messageDelivery, mintTicket, pasted, sameTicket, watchKnownProjects, type DeliverySession, type KnownProjects, type KnownProjectsOptions, startingHost } from 'kehikot-module-protocol/serve'
-import type { DeliveryState, MessageReadResult, RecordedPlaceResult, SessionFacts } from 'kehikot-module-protocol'
+import type { DeliveryState, DoorPlace, MessageReadResult, RecordedPlaceResult, SessionFacts } from 'kehikot-module-protocol'
 import { DECISION_EVENT, wakeMessages, RESEARCH_COMPLETE_EVENT, STALLED_EVENT, TURN_EVENTS, TURN_KINDS, TURN_REMINDER, toldReply, turnEnd, turnQuestion, turnReminder, type TurnEnd, type TurnKind, type TurnReminder } from 'kehikot-module-protocol'
 
 import { emptyPrompt, type Prompt } from 'kehikot-agent-kit/page/input'
@@ -2618,42 +2618,69 @@ export class Runs {
       const read = readPlaces(projectPath)
       const hit = read.ok ? byToken(read.value, token) : null
       if (!read.ok || !hit) continue
-      const words = label.replace(/\s+/g, ' ').trim().slice(0, kind === 'needs-decision' ? 1000 : 120)
-      const told = { kind: kind as TurnKind, label: words }
-      const end = turnEnd({ told, waking: 0 })
-      const at = hit.home ? placeAt(read.value, hit.home) : null
-      const place: NonNullable<ActivityRow['place']> = activityPlace(at) ?? {}
-      const entry = read.value.sessions[hit.id]
-      const question = turnQuestion(end, { module: ID, session: hit.id })
-      /* A decision is its own item (`:decision`), kept in the record through the turns that follow until the
-         person answers (`keepDecision`) or the agent asks a newer one; how a later turn ended is the other. */
-      this.toldAdopted.delete(hit.id)
-      if (end.event === DECISION_EVENT) {
-        const asked = { ...end, at: this.now() }
-        this.keepDecision(projectPath, hit.id, asked)
-        return decisionReply(words, this.decisionStands(projectPath, hit.id, asked.at), this.answerWay(token, projectPath, hit.id))
-      }
-      const row: ActivityRow = {
-        id: hit.id,
-        state: end.state,
-        label: clip((end.label ?? '').replace(/\s+/g, ' ').trim() || saidName({ label: entry?.label ?? '', projectPath, id: hit.id, started: entry ? Date.parse(entry.added) : null }), ACTIVITY_LABEL),
-        ...(Object.keys(place).length > 0 ? { place } : {}),
-        since: this.now(),
-        detail: clip(end.detail, ACTIVITY_DETAIL),
-        ...(end.event ? { event: end.event } : {}),
-        ...(question ? { question } : {}),
-        session: hit.id,
-        project: projectPath,
-      }
-      this.toldAdopted.set(hit.id, row)
-      while (this.toldAdopted.size > 64) this.toldAdopted.delete(this.toldAdopted.keys().next().value!)
-      this.changed()
-      const listed = this.activity(projectPath)
-      /* Its finished line once it stops (`activityRows`); said to the host now, or kept until a page of the project passes it on. */
-      const stands = listed.includes(row) || listed.some((one) => one.id === hit.id) ? (this.shownIn(projectPath) ? 'now' : 'kept') : 'nowhere'
-      return endReply(told.kind, stands)
+      return this.tellRecorded(projectPath, read.value, hit, token, kind as TurnKind, label)
     }
     return null
+  }
+
+  /**
+   * The same, for a key this module finds nowhere and the HOST still knows (`GET /host/place`): after a restart the
+   * project may not be known here yet, or the record may not hold the key. The host says which project and
+   * conversation it is; only one this module runs, with a record of its own, is told. A record with no key is given it.
+   */
+  tellVouched(token: string, kind: string, label: string, place: Pick<DoorPlace, 'project' | 'conversation' | 'address'>): string | null {
+    if (!PLACE_TOKEN.test(token) || !(TURN_KINDS as readonly string[]).includes(kind) || (place.address && place.address.module !== ID)) return null
+    this.know(place.project)
+    const found = this.tellAdopted(token, kind, label)
+    if (found !== null) return found
+    const id = place.conversation
+    const read = readPlaces(place.project)
+    if (!id || !read.ok || !Object.hasOwn(read.value.sessions, id)) return null
+    tokenFor(place.project, id, () => token)
+    return this.tellRecorded(place.project, read.value, { id, home: homeOf(read.value, id) }, token, kind as TurnKind, label)
+  }
+
+  /** What is known of a key nothing was told for, for the log: never the key. */
+  toldNothing(token: string | null, vouched: 'no' | 'another module’s' | 'this module’s'): void {
+    this.log(`opencode: tell_finished was refused — ${token ? 'a key came' : 'no key came'}; ${this.projects.size} project${this.projects.size === 1 ? '' : 's'} searched; no run or record held it; the host knew it: ${vouched}`)
+  }
+
+  /** How a recorded conversation's turn ended, as its own Inbox line (`tellAdopted`). */
+  private tellRecorded(projectPath: string, places: Places, hit: { id: string; home: string | null }, token: string, kind: TurnKind, label: string): string {
+    const words = label.replace(/\s+/g, ' ').trim().slice(0, kind === 'needs-decision' ? 1000 : 120)
+    const told = { kind, label: words }
+    const end = turnEnd({ told, waking: 0 })
+    const at = hit.home ? placeAt(places, hit.home) : null
+    const place: NonNullable<ActivityRow['place']> = activityPlace(at) ?? {}
+    const entry = places.sessions[hit.id]
+    const question = turnQuestion(end, { module: ID, session: hit.id })
+    /* A decision is its own item (`:decision`), kept in the record through the turns that follow until the
+       person answers (`keepDecision`) or the agent asks a newer one; how a later turn ended is the other. */
+    this.toldAdopted.delete(hit.id)
+    if (end.event === DECISION_EVENT) {
+      const asked = { ...end, at: this.now() }
+      this.keepDecision(projectPath, hit.id, asked)
+      return decisionReply(words, this.decisionStands(projectPath, hit.id, asked.at), this.answerWay(token, projectPath, hit.id))
+    }
+    const row: ActivityRow = {
+      id: hit.id,
+      state: end.state,
+      label: clip((end.label ?? '').replace(/\s+/g, ' ').trim() || saidName({ label: entry?.label ?? '', projectPath, id: hit.id, started: entry ? Date.parse(entry.added) : null }), ACTIVITY_LABEL),
+      ...(Object.keys(place).length > 0 ? { place } : {}),
+      since: this.now(),
+      detail: clip(end.detail, ACTIVITY_DETAIL),
+      ...(end.event ? { event: end.event } : {}),
+      ...(question ? { question } : {}),
+      session: hit.id,
+      project: projectPath,
+    }
+    this.toldAdopted.set(hit.id, row)
+    while (this.toldAdopted.size > 64) this.toldAdopted.delete(this.toldAdopted.keys().next().value!)
+    this.changed()
+    const listed = this.activity(projectPath)
+    /* Its finished line once it stops (`activityRows`); said to the host now, or kept until a page of the project passes it on. */
+    const stands = listed.includes(row) || listed.some((one) => one.id === hit.id) ? (this.shownIn(projectPath) ? 'now' : 'kept') : 'nowhere'
+    return endReply(told.kind, stands)
   }
 
   /**

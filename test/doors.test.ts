@@ -12,7 +12,8 @@ import { ID } from '../manifest.ts'
 import { placeKey } from '../place.ts'
 import { PROGRAM, type Active } from '../program.ts'
 import { removeRollout, typed, writeRollout } from './transcripts.ts'
-import { attach, detach as detachFrom, readPlaces } from '../record.ts'
+import { attach, detach as detachFrom, readPlaces, tokenFor } from '../record.ts'
+import { freshToken } from '../doorConfig.ts'
 
 const project = realpathSync(mkdtempSync(join(tmpdir(), 'kehikko-opencode-doors-')))
 const bin = realpathSync(mkdtempSync(join(tmpdir(), 'kehikko-opencode-bin-')))
@@ -220,6 +221,60 @@ describe('the MCP door', () => {
     expect((await call({ event: 'done', choices: ['A'] })).body.result?.content?.[0]?.text).toContain('Nothing was told')
     expect((await call({ event: 'needs-decision', label: 'Merge it?', choices: ['Yes', 'No'] })).body.result?.content?.[0]?.text).toContain('Nothing was told')
     expect((await call({ event: 'needs-decision', label: 'Merge it?', choices: ['Yes', 'No'] })).body.result?.content?.[0]?.text).toContain('Nothing was told')
+  })
+
+  test('after a restart, a key no project known here holds is asked of the host, and the conversation is told', async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'kehikko-opencode-vouched-')))
+    const D = 'ses_44444444444444448444444444444196'
+    const E = 'ses_44444444444444448444444444444197'
+    attach(dir, METHODS, D)
+    attach(dir, METHODS, E)
+    const key = tokenFor(dir, D, freshToken)!
+    const lost = freshToken()
+    const was = { fetch: globalThis.fetch, origins: process.env.KEHIKOT_ORIGINS }
+    const logged: string[] = []
+    const own = theRuns() as unknown as { log: (line: string) => void; projects: Set<string>; toldAdopted: Map<string, unknown> }
+    const log = own.log
+    let host: Record<string, unknown> | null = null
+    process.env.KEHIKOT_ORIGINS = 'http://127.0.0.1:1'
+    globalThis.fetch = (async (url: string) => {
+      const token = new URL(String(url)).searchParams.get('kehikot-place')
+      return Response.json(host ? { ok: true, place: { token, projectId: '00000000-0000-4000-8000-000000000196', project: dir, epic: null, parts: [], kehikko: null, ...host } } : { ok: true, place: null })
+    }) as unknown as typeof fetch
+    const tell = async (token: string) => {
+      const reply = (await answer('POST', '/mcp', new URLSearchParams({ 'kehikot-place': token }), { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'tell_finished', arguments: { event: 'done', label: 'Checked' } } }, null)) as { body: { result: { isError?: boolean; content: { text: string }[] } } }
+      return { refused: reply.body.result.isError === true, said: reply.body.result.content[0]!.text }
+    }
+    try {
+      own.log = (line) => void logged.push(line)
+      /* The host knows nothing either: what is known is said, and one line is logged, without the key. */
+      const nobody = await tell(key)
+      expect(nobody.refused).toBe(true)
+      expect(nobody.said).toContain('could not find this conversation’s record')
+      expect(nobody.said).not.toContain('has ended')
+      expect(logged.filter((one) => one.includes('tell_finished was refused'))).toHaveLength(1)
+      expect(logged.join(' ')).not.toContain(key)
+      /* Another module's conversation is never told here. */
+      host = { conversation: D, address: { module: 'kehikot.claude', session: D } }
+      expect(await tell(key)).toMatchObject({ refused: true, said: expect.stringContaining('another Kehikot module') })
+      /* The project was not known since the restart. */
+      host = { conversation: D, address: { module: ID, session: D } }
+      expect(await tell(key)).toMatchObject({ refused: false, said: expect.stringContaining('Noted.') })
+      expect(theRuns().activity(dir).find((one) => one.id === D)).toMatchObject({ state: 'done', label: 'Checked' })
+      /* The record lost the key: the conversation the host names is told, and its record holds the key again. */
+      host = { conversation: E, address: { module: ID, session: E } }
+      expect(await tell(lost)).toMatchObject({ refused: false, said: expect.stringContaining('Noted.') })
+      expect(tokenFor(dir, E, freshToken)).toBe(lost)
+    } finally {
+      own.log = log
+      /* The one server the tests of this file share: nothing of this one is left in it. */
+      own.projects.delete(dir)
+      for (const id of [D, E]) own.toldAdopted.delete(id)
+      globalThis.fetch = was.fetch
+      if (was.origins === undefined) delete process.env.KEHIKOT_ORIGINS
+      else process.env.KEHIKOT_ORIGINS = was.origins
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   test('it takes the project as \`project\`, advertises no other name, and still reads \`projectPath\`', async () => {
