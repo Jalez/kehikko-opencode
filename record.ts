@@ -515,17 +515,6 @@ export function byToken(places: Places, token: string): { id: string; home: stri
 }
 
 /**
- * The conversations the record has seen and that belong nowhere: started
- * outside, reported, not yet assigned — and not said to be no Kehikot
- * conversation at all (`ignore`).
- */
-export function unassigned(places: Places): string[] {
-  return Object.entries(places.sessions)
-    .filter(([id, entry]) => entry.seen && !entry.ignored && !homeOf(places, id))
-    .map(([id]) => id)
-}
-
-/**
  * A person's say: this conversation is not a Kehikot one. Recorded on its
  * entry (`ignored`), so it stays out of every list and every Inbox count
  * through restarts, and a later report of it changes nothing. Refused for one
@@ -775,20 +764,8 @@ const RECORD_FILES: TextFiles = {
 const held = new HeldWrites(RECORD_FILES, (file, error) => console.error(`%s: %s could not be written: %s`, ID, file, error instanceof Error ? error.message : String(error)))
 process.on('exit', () => held.flush())
 
-/** What is held written now, rather than once the event is over: for a test that reads the file itself. */
-export function flushRecord(): void {
-  held.flush()
-}
-
 /** The record read once per event and parsed once per version, shared frozen (the agent kit's `record/reads`). */
 const reads = new RecordReads<Places>((text) => tidy(JSON.parse(text)))
-
-/** How many times a record's text has been parsed in this process: what a test holds to the number of versions read. */
-export const recordParses = {
-  get count(): number {
-    return reads.parses
-  },
-}
 
 /**
  * Read, change, write — with no `await` anywhere between, on purpose (see the

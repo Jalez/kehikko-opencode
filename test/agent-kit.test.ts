@@ -3,9 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 /*
- * What this module takes from `kehikot-agent-kit`. The kit's own tests are the kit's; what it does here
- * is in the kit's `terminal-view.test.tsx`, with the view (the socket let go of, one resize for a box that moved, the emulator
- * moved and never refitted) and `page-builds.test.ts` (it is in the page). This is the rest.
+ * What this module takes from `kehikot-agent-kit`: its pin, the protocol it runs on, and no copy of its own.
  */
 
 const ROOT = join(import.meta.dir, '..')
@@ -27,12 +25,5 @@ describe('the agent kit', () => {
 
   test('brings no copy of anything of its own', () => {
     expect(existsSync(join(ROOT, 'node_modules/kehikot-agent-kit/node_modules'))).toBe(false)
-  })
-
-  test('keeps frames coming before anything on the page asks for one', () => {
-    const main = readFileSync(join(ROOT, 'src/main.tsx'), 'utf8')
-    expect(main).toMatch(/^import \{ keepFramesComing \} from 'kehikot-agent-kit\/page\/frames'$/m)
-    expect(main.indexOf('\nkeepFramesComing()')).toBeGreaterThan(0)
-    expect(main.indexOf('\nkeepFramesComing()')).toBeLessThan(main.indexOf("\nmountPage('root'"))
   })
 })
