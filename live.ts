@@ -20,7 +20,7 @@ import { PROJECT_ID, projectFile, readProjectFile } from 'kehikot-module-protoco
 import { PREPARE_SAYS } from 'kehikot-module-protocol'
 import { restartOf, resumeLine } from 'kehikot-module-protocol'
 import type { RunSockets } from 'kehikot-module-protocol/run'
-import { workFactsOf, askHost, messageDelivery, mintTicket, pasted, sameTicket, toolReporter, watchKnownProjects, type DeliverySession, type KnownProjects, type KnownProjectsOptions, startingHost, type ToolReporter } from 'kehikot-module-protocol/serve'
+import { workFactsOf, askHost, hostPlace as placeFromHost, messageDelivery, mintTicket, pasted, sameTicket, toolReporter, watchKnownProjects, type DeliverySession, type KnownProjects, type KnownProjectsOptions, startingHost, type ToolReporter } from 'kehikot-module-protocol/serve'
 import type { Held as RestartEnds, DeliveryState, DoorPlace, MessageReadResult, RecordedPlaceResult, SessionFacts } from 'kehikot-module-protocol'
 import { DECISION_EVENT, wakeMessages, RESEARCH_COMPLETE_EVENT, STALLED_EVENT, TURN_EVENTS, TURN_KINDS, TURN_REMINDER, toldReply, turnEnd, turnQuestion, turnReminder, type TurnEnd, type TurnKind, type TurnReminder } from 'kehikot-module-protocol'
 
@@ -46,8 +46,8 @@ import { AGENT_ID, AGENT_TYPE, FOUND_MOST, isResearch, taskLine, type Found, typ
 import { CLEAR, type GuardNeeds, context, guard, readTold, unguardedHook, type GuardAnswer, type HookAnswer, type Said, type Started } from './context.ts'
 import type { PlacedGuard } from 'kehikot-module-protocol'
 import { ID } from './manifest.ts'
-import { ToolCalls } from './toolCalls.ts'
-import { stepRecorder } from './stepRecord.ts'
+import { ToolCalls } from 'kehikot-agent-kit/run/tool-calls'
+import { stepRecorder } from 'kehikot-agent-kit/record/turns'
 import { betweenTools } from 'kehikot-agent-kit/serve/between-tools'
 import type { TurnRecorder } from 'kehikot-agent-kit/record/turns'
 import type { AgentTaskStopResult, TaskStep } from 'kehikot-module-protocol'
@@ -1118,7 +1118,7 @@ export interface RunsOptions {
   tools?: ToolReporter
   /** Asks the host who provides the work queue (`askedProviders`, protocol 2.81.0); a test stands one in. Absent: none is provided. */
   services?: FindProviders
-  /** Adds a step's conversation's turns to the step's record (stepRecord.ts, protocol 2.124.0). Absent: nothing is recorded. */
+  /** Adds a step's conversation's turns to the step's record (the agent kit's `stepRecorder`, protocol 2.124.0). Absent: nothing is recorded. */
   recorder?: TurnRecorder | null
   /** How long `startTask` waits for OpenCode to take a task's brief (`TASK_WAIT`); a test gives less. */
   taskWait?: number
@@ -1133,7 +1133,7 @@ const TITLE_AGAIN = 60_000
 
 export class Runs {
   readonly runs = new Map<string, Run>()
-  /** What adds a step's conversation's turns to the step's record (stepRecord.ts); null for none. */
+  /** What adds a step's conversation's turns to the step's record (the agent kit's `stepRecorder`); null for none. */
   private readonly recorder: TurnRecorder | null
   /** The runs started for a task (`startTask`), by their id and, once known, their conversation's: what `stop` may stop. */
   private readonly taskIds = new Set<string>()
@@ -1215,7 +1215,7 @@ export class Runs {
   }
 
   private toolCalls: ToolCalls | null = null
-  /** When each session last called a tool, told to the host (toolCalls.ts). Made at first use: `host()` reads the options. */
+  /** When each session last called a tool, told to the host (the agent kit's `run/tool-calls`). Made at first use: `host()` reads the options. */
   private get calls(): ToolCalls {
     return (this.toolCalls ??= new ToolCalls(this.options.tools ?? (this.host() === null ? null : toolReporter({ module: ID }))))
   }
@@ -3311,7 +3311,7 @@ export class Runs {
   }
 
   /**
-   * A turn of a conversation ended: added to its step's record when it was started for one (stepRecord.ts,
+   * A turn of a conversation ended: added to its step's record when it was started for one (the agent kit's `stepRecorder`,
    * protocol 2.124.0): what the agent's turn came to, from how it ended. Its
    * person's words are not read from OpenCode's record here (cutoff.ts), so there is no `said` row: the
    * record has the agent's line for every turn.
@@ -3424,7 +3424,7 @@ export function theRuns(log: (line: string) => void = () => {}): Runs {
     },
     screen: headless,
     services: askedProviders(ID),
-    recorder: stepRecorder(),
+    recorder: stepRecorder({ module: ID, hostPlace: placeFromHost, askHost }),
   })
   held[HELD] = runs
   /* A message to a session idle at its prompt wakes it (protocol 2.43.0): the protocol's rule, typed through `wake`. */
