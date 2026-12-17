@@ -2772,6 +2772,46 @@ describe('a session started here knows its place and its kehikko’s modules, an
     },
   })
 
+  /* Protocol 2.192.0, `sessions.tools` (toolCalls.ts). */
+  test('each tool call is told to the host from the hooks it has: before a guarded one, after any, and over when refused or when the turn ends', async () => {
+    const dir = project()
+    const h = host([NOTES])
+    const DEV: PlacedGuard = { module: 'kehikot.dev', name: 'Dev servers', guard: { id: 'no-vite', tool: 'shell', match: { commands: ['vite'] }, action: 'deny', why: 'Ask Dev servers for a lease.' } }
+    const place = async (one: DoorsAsked) => {
+      const answer = await h.place(one)
+      return answer ? { ...answer, guards: [DEV] } : null
+    }
+    const { w, run, token } = await started({ ...h, place }, dir)
+    run.secret = 'cafe'
+    const noted: string[] = []
+    ;(w.runs as unknown as { options: RunsOptions }).options.tools = { note: (one, phase) => void noted.push(`${phase}${one === token ? '' : ' of another'}`), ended: () => {}, stop: () => void noted.push('stopped') }
+    const next = () => noted.splice(0)
+    await w.runs.guard(B, token, 'git status', false)
+    expect(next()).toEqual(['pre'])
+    await w.runs.context('PostToolUse', B, token)
+    expect(next()).toEqual(['post'])
+    /* Refused: it never ran. */
+    expect(await w.runs.guard(B, token, 'vite', false)).not.toBeNull()
+    expect(next()).toEqual(['post'])
+    /* A turn that ends with a call nobody said the end of closes it; one with none open says nothing. */
+    await w.runs.guard(B, token, 'git status', false)
+    w.runs.heard(run.id, run.secret, 'Stop')
+    w.runs.heard(run.id, run.secret, 'Stop')
+    expect(next()).toEqual(['pre', 'post'])
+    /* The plugin says this word when a permission is answered too, before the tool runs: not a call that is over. */
+    w.runs.heard(run.id, run.secret, 'PostToolUse')
+    expect(next()).toEqual([])
+    /* A token this module never gave out is nobody's call, and a record that cannot be read is not the hook's trouble. */
+    await w.runs.guard(B, 'not-a-token', 'git status', false)
+    ;(w.runs as unknown as { startedOf: () => never }).startedOf = () => {
+      throw new Error('the record could not be read')
+    }
+    await w.runs.guard(B, token, 'git status', false)
+    expect(next()).toEqual([])
+    w.runs.endAll()
+    expect(next()).toEqual(['stopped'])
+  })
+
   test('Kehikot away and nothing kept: the guards are not known — the plugin asks again — never taken for "no guards"; once kept, on disk in its folder too', async () => {
     const dir = project()
     const state = { down: false }
