@@ -3773,8 +3773,10 @@ describe('at its prompt before any turn: the plugin’s Ready (verified against 
     w.later(1_000)
     w.runs.type(run, '/help\r')
     expect(w.runs.readiness(run)).toBe('OpenCode has not been seen at its prompt since a line was sent to it.')
+    expect(w.runs.restartEnds()).toEqual({ sessions: 1, busy: 1 })
     w.later(5_500)
     expect(w.runs.readiness(run)).toBeNull()
+    expect(w.runs.restartEnds()).toEqual({ sessions: 1, busy: 0 })
   })
 
   test('a prompt is working at once and stays so however long the turn takes; an approval on screen waits', async () => {

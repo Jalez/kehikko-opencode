@@ -4,7 +4,7 @@ import { chmodSync, copyFileSync, mkdtempSync, readFileSync, realpathSync, rmSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { WELL_KNOWN, toolEffect } from 'kehikot-module-protocol'
+import { HELD_PATH, heldIn, WELL_KNOWN, toolEffect } from 'kehikot-module-protocol'
 
 import { MANIFEST, TICKET, answer, listing, lookedIn, ordered, stream, type Listing } from '../doors.ts'
 import { Runs, TELL_ENV, headless, theRuns, type Notice, type Pty, type Run, type Stated } from '../live.ts'
@@ -43,6 +43,13 @@ describe('the doors', () => {
     const reply = await answer('GET', '/healthz', none, null, null)
     expect(reply?.status).toBe(200)
     expect((reply?.body as { id: string }).id).toBe(ID)
+  })
+
+  test('the host is told what a restart would end now, with no ticket: counts and nothing else', async () => {
+    const reply = await answer('GET', HELD_PATH, none, null, null)
+    expect(reply?.status).toBe(200)
+    expect(Object.keys(reply!.body as object).sort()).toEqual(['busy', 'sessions'])
+    expect(heldIn(reply!.body)).not.toBeNull()
   })
 
   test('the manifest is served at the well-known path by the config, and is this module’s', () => {
