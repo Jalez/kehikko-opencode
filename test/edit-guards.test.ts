@@ -27,7 +27,7 @@ const posts = (file: string) => [
 
 describe('edit guards', () => {
   test('the plugin is told the protocol’s tools and only the args the guards read', () => {
-    expect(GUARDED_TOOLS).toEqual({ bash: ['command'], edit: ['filePath', 'path'], write: ['filePath', 'path'], multiedit: ['filePath', 'path'], patch: ['patchText'], apply_patch: ['patchText'] })
+    expect(GUARDED_TOOLS).toEqual({ bash: ['command', 'workdir'], edit: ['filePath', 'path'], write: ['filePath', 'path'], multiedit: ['filePath', 'path'], patch: ['patchText'], apply_patch: ['patchText'] })
   })
 
   test('an edit in a main checkout is refused with the module’s words', () => {

@@ -1,3 +1,4 @@
+import { checkPosting, type Posting, type PostingAsked } from 'kehikot-agent-kit/serve/posting'
 import { spaceOf } from 'kehikot-agent-kit/page/place'
 import { subSpacesNote } from 'kehikot-agent-kit/serve/sub-spaces'
 import type { SpaceNode } from 'kehikot-module-protocol'
@@ -12,6 +13,7 @@ import { NOTICE_LIMITS, type BoardTold, doorCarriesPlace, guardSays, toolReading
 import type { DoorsAsked, HostPlace } from './doorConfig.ts'
 import { ID } from './manifest.ts'
 import { placeKey } from './place.ts'
+import { folderOf, postingPort } from './posting.ts'
 import type { Program } from './program.ts'
 import { BOOT, restartedSince } from './restarted.ts'
 import { restartNote, unguardedSaid } from './workQueue.ts'
@@ -544,11 +546,16 @@ export function unguardedHook(queue: WorkQueue | null): string {
   return unguardedSaid(queue)
 }
 
+/** A command that may post was checked and runs as written. The session's hook lets such a command run on nothing less: not on an empty answer, not on none. */
+export const CLEAR = { clear: true } as const
+
 export interface GuardNeeds extends Pick<ContextNeeds, 'program' | 'startedOf' | 'host'> {
   /** The guards kept for a token's session, and when; null when none are kept. */
   keptGuards(token: string): { at: number; guards: PlacedGuard[] } | null
   keepGuards(token: string, guards: PlacedGuard[]): void
   now?(): number
+  /** Whether a command posts a text that names another project of the person's (the kit's `checkPosting`). */
+  posting?(command: string, cwd: string | null, vars: PostingAsked['vars']): Promise<Posting>
 }
 
 /**
@@ -557,10 +564,24 @@ export interface GuardNeeds extends Pick<ContextNeeds, 'program' | 'startedOf' |
  * The guards kept from the last ask of the host are used while fresh (`GUARDS_FRESH_MS`), else the
  * host is asked again, without messages. Any doubt — no place, no host, a token this module did not
  * give out — is null: the command runs as written.
+ *
+ * First, and whatever the guards and `direct` say: a command that posts (`gh`, `git push`) is held to the kit's
+ * `checkPosting`. Refused when its text names another project of the person's or cannot be read; unknown while the
+ * host does not answer.
  */
-export async function guard(asked: { session: string; token: string | null; call: unknown; direct?: boolean }, needs: GuardNeeds): Promise<GuardAnswer | null | typeof UNKNOWN> {
+export async function guard(asked: { session: string; token: string | null; call: unknown; direct?: boolean; posting?: PostingAsked }, needs: GuardNeeds): Promise<GuardAnswer | typeof CLEAR | null | typeof UNKNOWN> {
   const { session, token } = asked
-  if (!needs.program.isId(session) || !token || !PLACE_TOKEN.test(token) || !toolReading(CLI, postedCall(asked.call)?.tool)) return null
+  if (!needs.program.isId(session) || !token || !PLACE_TOKEN.test(token)) return null
+  const posted = postedCall(asked.call)
+  const reading = toolReading(CLI, posted?.tool)
+  if (!posted || !reading) return null
+  const { args } = posted
+  const command = reading.kind === 'shell' ? args[reading.command] : undefined
+  if (typeof command === 'string') {
+    const posting = await (needs.posting ?? ((text, folder, vars) => checkPosting(text, folder, postingPort(vars))))(command, folderOf(args, posted.cwd), asked.posting?.vars)
+    if (posting.action === 'refuse') return { action: 'deny', says: posting.why }
+    if (posting.action === 'unknown') return UNKNOWN
+  }
   const now = needs.now?.() ?? Date.now()
   const kept = needs.keptGuards(token)
   let guards = kept && now - kept.at < GUARDS_FRESH_MS ? kept.guards : null
@@ -572,7 +593,7 @@ export async function guard(asked: { session: string; token: string | null; call
     guards = answer ? (answer.guards ?? []) : (kept?.guards ?? [])
     needs.keepGuards(token, guards)
   }
-  return guardAnswer(asked.call, guards, Boolean(asked.direct), token)
+  return guardAnswer(asked.call, guards, Boolean(asked.direct), token) ?? (asked.posting?.sure && typeof command === 'string' ? CLEAR : null)
 }
 
 /** What `guard` answers when the session's guards cannot be known now: `/api/guard` says 503, and the plugin asks again while Kehikot restarts. */

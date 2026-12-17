@@ -5,10 +5,10 @@ import { join } from 'node:path'
 
 import type { PlacedGuard } from 'kehikot-module-protocol'
 
-import { GUARDS_FRESH_MS, HANDED_OFF, UNKNOWN, context, guard, guardAnswer, handedOff, type ContextNeeds, type GuardAnswer, type GuardNeeds } from '../context.ts'
+import { GUARDS_FRESH_MS, HANDED_OFF, UNKNOWN, context, guard, guardAnswer, handedOff, type ContextNeeds, type GuardNeeds } from '../context.ts'
 
 /** What a guard answer does: its action, or the answer itself when it is none (null, or not known). */
-const actionOf = (said: GuardAnswer | null | typeof UNKNOWN) => (said && said !== UNKNOWN ? said.action : said)
+const actionOf = (said: Awaited<ReturnType<typeof guard>>) => (said && said !== UNKNOWN && 'action' in said ? said.action : said)
 import { hostPlace, type DoorsAsked, type HostPlace } from '../doorConfig.ts'
 import { answer } from '../doors.ts'
 

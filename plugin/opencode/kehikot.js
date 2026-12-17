@@ -37,6 +37,9 @@
 //     it heavy work (the module's line, `../kehikot/unguarded`). While
 //     Kehikot stays away (`../kehikot/away`, five minutes) later commands ask once and do not wait.
 //     Any other answer that is not a guard's: the command runs as written.
+//     A command that may POST (`gh` writing a pull request, issue, release, comment or review, a `gh api` write,
+//     `git push`) is the other way round: the module checks its text for the names of the person's other projects,
+//     and it runs only on an answer that says so. On anything else it is refused, KEHIKOT_DIRECT or not.
 //   - Where it asks this module, in order: Kehikot's stable address for it (`../kehikot/stable`, the
 //     host's `/m/<this module>`, which follows the module to whatever port it bound after a restart),
 //     what its registration names now, and the origin it served on when the session started.
@@ -79,6 +82,28 @@ const AWAY_MS = 5 * 60_000
 /** A status that says the module is not up behind whoever answered (the host's proxy while it restarts, or the module before it knows its guards). */
 const NOT_UP = new Set([502, 503, 504])
 
+/** What the agent is told when a command that may post could not be checked: the words of the kit's UNCHECKED_SAID. */
+const UNCHECKED =
+  "Kehikot did not answer, so this was not posted: it could not be checked for the names of the person's other projects. Kehikot may be restarting; try again in a minute. Everything that posts nothing still runs."
+
+/** Whether the words stand in the text in this order. Word by word, so that a long text that has only some of them costs one pass. */
+const inOrder = (text, ...words) => {
+  let rest = text
+  for (const word of words) {
+    const found = word.exec(rest)
+    if (!found) return false
+    rest = rest.slice(found.index + found[0].length)
+  }
+  return true
+}
+const GH = /(?<!\w)gh(?!\w)/
+
+/** Whether a command may post: wide, since the module looks closer. */
+const mayPost = (command) =>
+  inOrder(command, /(?<!\w)git(?!\w)/, /(?<!\w)push(?!\w)/) ||
+  inOrder(command, GH, /(?<!\w)(?:pr|issue|release)(?!\w)/, /(?<!\w)(?:create|new|edit|comment|review|close|merge|reopen)(?!\w)/) ||
+  inOrder(command, GH, /(?<!\w)api(?!\w)/, /-(?:X|f|F|-method|-field|-raw-field|-input)|mutation(?!\w)/)
+
 /**
  * What the agent is told before the output of a command that ran without its guards because nobody
  * answered, when the module left no line of its own beside the token (`../kehikot/unguarded`, which
@@ -90,7 +115,7 @@ const UNGUARDED = 'Kehikot did not answer (it may be restarting), so this comman
 const AGENT = /\(@([A-Za-z0-9:._-]{1,64}) subagent\)\s*$/
 
 /** The tools asked about without the module's list, and the args each sends: a module before protocol 2.80.0 held the shell only. */
-const SHELL_ONLY = { bash: ['command'] }
+const SHELL_ONLY = { bash: ['command', 'workdir'] }
 
 /** The module's list of tools to ask about (`tools.json`): tool name → the keys of its args to send. Anything malformed is the shell only. */
 const toolsOf = (text) => {
@@ -247,23 +272,25 @@ export const KehikotPlugin = async (input, options = {}) => {
    * nobody answered within the wait, run it as written and tell the agent — or null: run it as written.
    * Only the args the module named are sent. Three seconds an ask.
    */
-  const guard = async (session, tool, args) => {
+  const guard = async (session, tool, args, posts) => {
     if (!token || !Object.hasOwn(guardedTools, tool) || !args || typeof args !== 'object') return null
     const sent = {}
     for (const key of guardedTools[tool]) if (args[key] !== undefined) sent[key] = args[key]
     if (!Object.keys(sent).length) return null
     const began = Date.now()
-    const waitFor = away() ? 0 : wait * 1000
+    /* A command that may post always waits, and its text takes longer to check. */
+    const waitFor = away() && !posts ? 0 : wait * 1000
+    const asking = new URLSearchParams({ session, direct: direct ? '1' : '0', ...(posts ? { posts: '1', ...(env.TMPDIR ? { tmpdir: env.TMPDIR } : {}) } : {}) })
     for (;;) {
       let missing = false
       for (const at of origins()) {
         let response
         try {
-          response = await send(`${at}/api/guard?${new URLSearchParams({ session, direct: direct ? '1' : '0' })}`, {
+          response = await send(`${at}/api/guard?${asking}`, {
             method: 'POST',
             headers: { 'x-module-ticket': token, 'content-type': 'application/json', ...launch },
             body: JSON.stringify({ tool, args: sent, ...(folder ? { cwd: folder } : {}) }),
-            signal: AbortSignal.timeout(3000),
+            signal: AbortSignal.timeout(posts ? Math.max(1000, waitFor - (Date.now() - began)) : 3000),
           })
         } catch {
           /* Nothing listening there (or no answer in time): Kehikot may be restarting. */
@@ -281,6 +308,7 @@ export const KehikotPlugin = async (input, options = {}) => {
         if (!response.ok) continue
         markAway(false)
         const said = await response.json().catch(() => null)
+        if (said?.clear === true) return { action: 'clear' }
         if (typeof said?.says !== 'string' || !said.says.trim()) return null
         if (said.action === 'deny') return { action: 'deny', says: said.says }
         if (said.action === 'rewrite' && typeof said.command === 'string' && said.command.trim()) return { action: 'rewrite', command: said.command, field: typeof said.field === 'string' && said.field ? said.field : 'command', says: said.says }
@@ -519,14 +547,15 @@ export const KehikotPlugin = async (input, options = {}) => {
      */
     'tool.execute.before': async (asked, output) => {
       const id = asked?.sessionID
-      if (typeof asked?.tool !== 'string' || !Object.hasOwn(guardedTools, asked.tool) || !SESSION.test(id ?? '') || !output?.args || typeof output.args !== 'object') return
+      const posts = asked?.tool === 'bash' && mayPost(String(output?.args?.command ?? ''))
       let said = null
       try {
-        said = await guard(topOf(id), asked.tool, output.args)
+        if (typeof asked?.tool === 'string' && Object.hasOwn(guardedTools, asked.tool) && SESSION.test(id ?? '') && output?.args && typeof output.args === 'object') said = await guard(topOf(id), asked.tool, output.args, posts)
       } catch {
         said = null
       }
-      if (!said) return
+      if (posts && (!said || said.action === 'unguarded')) throw new Error(UNCHECKED)
+      if (!said || said.action === 'clear') return
       if (said.action === 'deny') throw new Error(said.says)
       if (said.action === 'rewrite') output.args[said.field] = said.command
       if (typeof asked.callID === 'string') {
