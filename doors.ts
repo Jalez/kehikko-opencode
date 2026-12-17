@@ -2,7 +2,7 @@ import { saidVars } from './posting.ts'
 import { inRecordedFolders } from './runFolder.ts'
 import { waitingWords } from 'kehikot-agent-kit/serve/needs-you'
 import { PLACE_FACTS_PARAM, PROJECT_ID, doorContext, doorSpace, epicPartsOf, manifestSchema, readTellFinished, tellFinishedTool, type Manifest } from 'kehikot-module-protocol'
-import { answerMessageTool, callToken, deliveryReply, messageToolsFor, establishBuild, hostHasProject, hostProject, NO_HOST_ANSWERED, hostVouches, refuseTicket, sameTicket, settingsDoor, type Reply, type Stream } from 'kehikot-module-protocol/serve'
+import { answerMessageTool, callToken, deliveryReply, messageToolsFor, establishBuild, hostHasProject, hostPlace, hostProject, NO_HOST_ANSWERED, hostVouches, refuseTicket, sameTicket, settingsDoor, type Reply, type Stream } from 'kehikot-module-protocol/serve'
 import { SETTINGS, SETTINGS_FILE, settingIssue } from './settings.ts'
 
 import { waitingOf, TICKET, elsewhereOf, sameProject, theRuns, type Elsewhere, type Run, type Runs } from './live.ts'
@@ -560,20 +560,29 @@ function tools() {
  * `tell_finished`: the session's agent (or one of its subagents) says how its turn ends (protocol
  * 2.55.0, `readTellFinished`): `done`, `needs-decision` with the one question for the person, or
  * `research-complete`. Known by the place token on this door's URL, which only the conversation's
- * own doors carry: nothing here can tag another conversation.
+ * own doors carry: nothing here can tag another conversation. A key neither a run nor a record here holds
+ * is asked of the host, which keeps knowing a conversation through this module's restarts (`tellVouched`).
  */
-function tellFinished(args: Record<string, unknown>, urlToken: string | null): string {
+async function tellFinished(args: Record<string, unknown>, urlToken: string | null): Promise<string> {
   const read = readTellFinished(args)
   if (!read.ok) throw new Error(read.error)
   /* The door's token, else the conversation's key given as `placeToken` (protocol 2.99.0): an adopted conversation's door carries none. */
   const token = callToken(urlToken, args)
   const runs = theRuns()
   /* Protocol 2.120.0: choices are no longer offered; ones from a tool list cached before are ignored, and said so below. */
-  const said = token ? (runs.tellFinished(token, read.told.kind, read.told.label) ?? runs.tellAdopted(token, read.told.kind, read.told.label)) : null
+  const { kind, label } = read.told
+  const here = token ? (runs.tellFinished(token, kind, label) ?? runs.tellAdopted(token, kind, label)) : null
+  const place = token && here === null ? await hostPlace(token) : null
+  const said = here ?? (token && place ? runs.tellVouched(token, kind, label, place) : null)
   if (said === null) {
+    const other = place?.address !== undefined && place.address.module !== ID
+    runs.toldNothing(token, !place ? 'no' : other ? 'another module’s' : 'this module’s')
     throw new Error(
-      'This conversation is not one Kehikot’s OpenCode module is running with its doors (it was not started from the OpenCode container, '
-      + 'or it has ended), so there is no item of its own to tag. Nothing was told.',
+      !token
+        ? 'No key of a conversation came with this call, so Kehikot’s OpenCode module cannot tell which one it is. Nothing was told.'
+        : other
+          ? 'This conversation is another Kehikot module’s: call tell_finished on that module’s own server. Nothing was told.'
+          : 'Kehikot’s OpenCode module could not find this conversation’s record. Nothing was told; say how the work ended in your reply.',
     )
   }
   return read.told.choicesIgnored ? `${said} Choices are no longer shown; the person answers in their own words.` : said
@@ -722,7 +731,7 @@ async function mcp(rpc: Rpc, token: string | null = null): Promise<Reply> {
       /* send_message and read_messages: a thin adapter over the host's messages (protocol 2.41.0). */
       const messaged = await answerMessageTool(name, rpc.params?.arguments ?? {}, { module: ID, token, act, adopt: ADOPT })
       if (messaged) return text(messaged.text, messaged.isError)
-      if (name === 'tell_finished') return text(tellFinished(rpc.params?.arguments ?? {}, token))
+      if (name === 'tell_finished') return text(await tellFinished(rpc.params?.arguments ?? {}, token))
       return text(await call(name, rpc.params?.arguments ?? {}))
     } catch (e) {
       /* A refusal is an answer the agent reads, not a transport failure it retries. */
