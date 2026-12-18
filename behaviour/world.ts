@@ -83,7 +83,7 @@ export class OpenCodeWorld implements PlacesWorld {
     this.ids.set(title, id)
     const file = databaseFile()
     mkdirSync(dirname(file), { recursive: true })
-    const db = new Database(file)
+    const db = new Database(file) // kehikot-storage: allow OpenCode's own session database, the scratch one test/setup.ts points the module at
     try {
       db.run('pragma busy_timeout = 5000')
       db.run(`create table if not exists session (id text primary key, project_id text not null, parent_id text, slug text not null, directory text not null, title text not null, version text not null, cost real not null default 0, time_created integer not null, time_updated integer not null, time_archived integer)`)
