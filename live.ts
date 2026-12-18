@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import type { Duplex } from 'node:stream'
 
 import { WAITING, saidName } from './names.ts'
+import { serveSockets } from 'kehikot-agent-kit/serve/sockets'
 import { CLOSED_ORPHANED, ORPHANED, type Top } from 'kehikot-agent-kit/serve/top'
 import type { PostingAsked } from 'kehikot-agent-kit/serve/posting'
 import { inFolders, resumeFolder, startFolder } from 'kehikot-agent-kit/serve/folder'
@@ -3486,53 +3487,14 @@ export interface Upgradable {
 export const SOCKET = '/session'
 
 /**
- * Attach the socket to an HTTP server's upgrade event. `noServer`, because
- * the port is Vite's and a module is one origin: a second listener would make
- * this module's own socket cross-origin to its own page.
+ * Attach the socket to an HTTP server's upgrade event: the agent kit's (`serveSockets`), on this module's path,
+ * behind its gate, each open socket held by this module's runs.
  */
 export function serveSessions(server: Upgradable, port: number, log: (line: string) => void): void {
   const runs = theRuns(log)
   /* Where a session's program reports to: this server, on the port it really bound. */
   runs.port = () => port
-  void (async () => {
-    const { WebSocketServer } = await import('ws')
-    const sockets = new WebSocketServer({ noServer: true })
-
-    server.on('upgrade', (request: IncomingMessage, socket: Duplex, head: Buffer) => {
-      const url = new URL(request.url ?? '/', `http://127.0.0.1:${port}`)
-      /* Vite's own HMR websocket shares this server. Anything not ours is left alone. */
-      if (url.pathname !== SOCKET) return
-      const gate = fenced({ origin: request.headers.origin, host: request.headers.host }, port)
-      if (!gate.ok) {
-        log(`opencode: refused an upgrade — ${gate.why}`)
-        /* A bare 403. Which check failed is logged here and not sent. */
-        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
-        socket.destroy()
-        return
-      }
-      sockets.handleUpgrade(request, socket, head, (ws) => {
-        const held = hold(
-          {
-            open: () => ws.readyState === ws.OPEN,
-            sendBytes: (data) => ws.send(data),
-            sendText: (text) => ws.send(text),
-            close: (code, reason) => ws.close(code, reason),
-            terminate: () => ws.terminate(),
-          },
-          runs,
-          log,
-        )
-        ws.on('message', (data: unknown, isBinary: boolean) => {
-          if (!isBinary) held.heard(String(data))
-        })
-        ws.on('close', held.gone)
-        ws.on('error', held.gone)
-      })
-    })
-    log(`opencode: ready on ws://127.0.0.1:${port}${SOCKET}`)
-  })().catch((error: unknown) => {
-    log(`opencode: could not start — ${error instanceof Error ? error.message : String(error)}`)
-  })
+  serveSockets(server, port, log, { name: 'opencode', path: SOCKET, gate: fenced, hold: (socket) => hold(socket, runs, log) })
 }
 
 /**
