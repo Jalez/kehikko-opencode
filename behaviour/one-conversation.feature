@@ -1,3 +1,4 @@
+@UC-OPENCODE-1
 Feature: One conversation per space
   Opening a space opens its one conversation, and never another.
   Runs Root starts in a space leave it by themselves once they end done.
