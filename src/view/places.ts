@@ -2,7 +2,7 @@ import type { Listing } from '../../doors.ts'
 import type { Elsewhere, Notice } from '../../live.ts'
 import { projectKey } from 'kehikot-module-protocol'
 import { openStep, type OpenStep } from 'kehikot-agent-kit/page/open-step'
-import { MOST_VIEWS, standing as kitStanding, noticeLine as kitNoticeLine, type Standing, type View } from 'kehikot-agent-kit/page/places'
+import { MOST_VIEWS, standing as kitStanding, noticeLine as kitNoticeLine, standingWords as kitStandingWords, type OpenedHow, type Standing, type View } from 'kehikot-agent-kit/page/places'
 import { ago } from 'kehikot-agent-kit/page/conversations'
 
 import { placeKey } from '../../place.ts'
@@ -154,29 +154,8 @@ export const LEFT_OUT = 'folders left out'
  * What a session on screen is, when it is not simply this module's own: the
  * word beside its label in the corner, and the sentence behind it.
  */
-export function standingWords(
-  how: { background?: Elsewhere; copyOf?: Elsewhere; unchecked?: 'too-old' | 'failed'; leftOut?: string[] } | undefined,
-  program: string,
-  now: number,
-): { word: string; means: string } | null {
-  if (how?.background) {
-    return { word: 'background', means: `Attached to ${whereWords(how.background, now)}: no second process was started, and Remote Control is where it was. Closing this view leaves the session running.` }
-  }
-  if (how?.copyOf) {
-    return { word: 'also open', means: `Opened here while another ${program} process has it (${whereWords(how.copyOf, now)}). ${COPY.means}` }
-  }
-  if (how?.unchecked) {
-    return {
-      word: 'unchecked',
-      means:
-        how.unchecked === 'too-old'
-          ? `Resumed without checking whether it is already open somewhere else: this ${program} cannot be asked. Update it to have that checked.`
-          : `Resumed without checking whether it is already open somewhere else: which process holds it could not be asked.`,
-    }
-  }
-  if (how?.leftOut?.length) return { word: LEFT_OUT, means: `Not given to this session: ${how.leftOut.join(' ')}` }
-  return null
-}
+export const standingWords = (how: OpenedHow<Elsewhere> | undefined, program: string, now: number) =>
+  kitStandingWords(how, program, now, { where: whereWords, copyMeans: COPY.means, leftOut: LEFT_OUT })
 
 /** What a person answered about a conversation another process has open: the agent kit's rule (`page/answers`). */
 export { answerFor, readAnswered, stillAnswered, type Answered } from 'kehikot-agent-kit/page/answers'
