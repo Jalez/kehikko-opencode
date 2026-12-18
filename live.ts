@@ -1128,6 +1128,9 @@ export interface RunsOptions {
  * Every run this process holds. A class so that a test can have one of its
  * own with a stand-in pty; the server has exactly one (see `theRuns`).
  */
+/** How long before a conversation OpenCode had no title for is asked again (`learnTitles`). */
+const TITLE_AGAIN = 60_000
+
 export class Runs {
   readonly runs = new Map<string, Run>()
   /** What adds a step's conversation's turns to the step's record (stepRecord.ts); null for none. */
@@ -1295,6 +1298,50 @@ export class Runs {
     this.watched.recount(projectPath)
   }
 
+  /** What OpenCode calls the conversations a space holds beside its own, for their Inbox line (`recordRows`), the newest few thousand. */
+  private readonly programTitles = new Map<string, string>()
+  /** When each of those was last asked of OpenCode, so one it has no title for yet is asked again only now and then. */
+  private readonly titlesAsked = new Map<string, number>()
+  /** The asking under way, by project. */
+  private readonly titling = new Map<string, Promise<void>>()
+
+  /**
+   * Ask OpenCode what it calls the conversations a space holds beside its own where the record has no
+   * name for them (one connected with `/kehikot-here`): the Inbox lines are read again once it says.
+   */
+  private learnTitles(places: Places, projectPath: string): void {
+    const now = Date.now()
+    const ids = Object.values(places.places)
+      .filter((entry) => entry.sessions.length > 1)
+      .flatMap((entry) => entry.sessions)
+      .filter((id) => !places.sessions[id]?.label && !this.programTitles.has(id) && now - (this.titlesAsked.get(id) ?? 0) > TITLE_AGAIN)
+    if (ids.length === 0) return
+    for (const id of ids) this.titlesAsked.set(id, now)
+    const asking = this.program.sessions(projectPath, ids).then(
+      (listed) => {
+        let learned = false
+        for (const one of listed) {
+          if (!one.label || this.programTitles.get(one.id) === one.label) continue
+          this.programTitles.delete(one.id)
+          this.programTitles.set(one.id, one.label)
+          learned = true
+        }
+        while (this.programTitles.size > 4096) this.programTitles.delete(this.programTitles.keys().next().value!)
+        while (this.titlesAsked.size > 4096) this.titlesAsked.delete(this.titlesAsked.keys().next().value!)
+        if (learned) this.recount(projectPath)
+      },
+      (error: unknown) => this.log(`opencode: what OpenCode calls the other conversations of a space could not be read — ${error instanceof Error ? error.message : String(error)}`),
+    )
+    this.titling.set(projectPath, asking)
+  }
+
+  /** A project's Inbox lines read again now, once OpenCode has said what it calls the conversations they name. */
+  async inboxOf(projectPath: string): Promise<ActivityRow[]> {
+    this.recount(projectPath)
+    await this.titling.get(projectPath)
+    return this.activity(projectPath)
+  }
+
   /** Keep the record's `working` mark with what a conversation is doing (the kit's `markWorking`). */
   private markWorking(projectPath: string, id: string | null, state: State | null, held = true, waking = 0): void {
     this.watched.markWorking(projectPath, id, state, held, waking)
@@ -1364,7 +1411,10 @@ export class Runs {
       resumes: (projectPath) => readSettings(projectPath).resumeCutOff,
       entryOf: (places, id) => placeEntryFor(places, id),
       idsOf: (places) => recordedIds(places),
-      rows: (places, projectPath, now) => recordRows(places, projectPath, now),
+      rows: (places, projectPath, now) => {
+        this.learnTitles(places, projectPath)
+        return recordRows(places, projectPath, now, this.programTitles)
+      },
       transcript: (projectPath, id) => recordFile(projectPath, id),
       stat: (file) => stat(file),
       tail: (file) => tailOfFile(file, CUTOFF_TAIL),
