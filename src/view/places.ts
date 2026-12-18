@@ -1,6 +1,7 @@
 import type { Listing } from '../../doors.ts'
 import type { Elsewhere, Notice } from '../../live.ts'
 import { projectKey } from 'kehikot-module-protocol'
+import { openStep, type OpenStep } from 'kehikot-agent-kit/page/open-step'
 
 import { contextSpace, kehikkoOf, placeKey, type Place } from '../../place.ts'
 import { placeSpace, type SpaceStep } from '../../spaces.ts'
@@ -15,10 +16,10 @@ import type { State } from '../../program.ts'
  * The container always shows OpenCode itself — its own UI, in a terminal
  * — and never a list of the project's conversations to pick from:
  *
- *   - the place has conversations connected (`view/conversations.ts`) → one
- *     of them, at once: the one this page was showing for it, else the one
- *     last open there (`current`), else its own, else the most recently
- *     active;
+ *   - the place has conversations connected (`view/conversations.ts`) → its
+ *     own, at once; with no own, the most recently active one a person put
+ *     there — never a run Kehikot started for the space (the agent kit's
+ *     `page/open-step`);
  *   - none → a new conversation in the project's folder, after the canvas
  *     has stopped moving (`SETTLE_MS`). The page says above it that nothing
  *     is connected, and how to connect one.
@@ -40,36 +41,14 @@ import type { State } from '../../program.ts'
  * the own one" without a browser or a pty in the room.
  */
 
-export type Step =
-  /** The program is missing, or too old: one sentence and one press. */
-  | { do: 'install'; update: boolean }
-  /** Open this session; null is a new one. */
-  | { do: 'open'; session: string | null }
+export type Step = OpenStep
 
 /**
- * `showing` is the session this page was showing for the place, if it was
- * showing one. It is honoured only while it is still one of the place's
- * sessions: one that was taken off the place in another container is not
- * reopened on the strength of a memory.
- *
- * Only sessions that are HERE count — the ones OpenCode has on this
- * computer. One the record lists and this computer does not have (`missing`:
- * it ran on another, or its transcript was cleaned away) cannot be opened,
- * so it is not the one to open: a place whose only recorded session is
- * somewhere else gets a new one.
+ * What the place opens: its own conversation, and never another (the agent kit's `openStep`; the place's own now
+ * comes before the one last open there, and a run is never opened by itself).
  */
 export function decide(listing: Listing, showing: string | null = null): Step {
-  if (!listing.program.found) return { do: 'install', update: false }
-  if (listing.program.lacks) return { do: 'install', update: true }
-  const here = listing.sessions.filter((one) => !one.missing)
-  const has = (id: string | null | undefined): id is string => Boolean(id) && here.some((one) => one.id === id)
-  if (has(showing)) return { do: 'open', session: showing }
-  /* The one last open here opens again, however many others the place lists. */
-  if (has(listing.current)) return { do: 'open', session: listing.current }
-  if (has(listing.own)) return { do: 'open', session: listing.own }
-  if (here.length === 0) return { do: 'open', session: null }
-  const latest = [...here].sort((a, b) => (b.lastActive ?? 0) - (a.lastActive ?? 0))[0]!
-  return { do: 'open', session: latest.id }
+  return openStep(listing, showing)
 }
 
 /** A place as the page holds it: the project's folder with the key inside it. */

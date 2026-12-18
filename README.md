@@ -33,6 +33,14 @@ framing it: a session belongs to a project, and only a host says which.
   conversations here under their headings, each with what it is doing in words and when it was last
   active, then "New conversation" and "Disconnect this conversation". Nothing from another place, and no
   Go menu. Not confirmed, and no agent may press any of them. A disconnected conversation stays off every place until a person connects it again, and `/kehikot-here off` disconnects the conversation it is typed in.
+- **One conversation per space.** A space opens its **own** conversation, and never another (the agent kit's
+  `page/open-step`): not the one last open there, and never a run Root started in it. Runs are listed at their
+  space while they work and leave it by themselves once they end done and idle (`record/runs`); the session stays in
+  OpenCode. When a space holds other conversations that will not leave by themselves, the module says so in the
+  Inbox, and a strip above the conversation lists them with a **Delete** beside each. Delete asks once and names
+  what is lost; it is refused while that conversation is working or waiting for you, and for the space's own.
+  OpenCode has no session-delete command this module may use and it never writes to OpenCode's database, so Delete
+  only takes the conversation off the space and says where OpenCode keeps it (its database file).
 - **Filed with no command.** A conversation started here is filed under its place at its first
   prompt and is that kehikko's own when the kehikko had none. That holds at any container size: in a box too small for a terminal the session is started behind
   the tile all the same, so the tile shows a real one. Until it is spoken to, the bar above it says

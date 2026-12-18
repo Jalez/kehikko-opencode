@@ -1,0 +1,57 @@
+Feature: One conversation per space
+  Opening a space opens its one conversation, and never another.
+  Runs Root starts in a space leave it by themselves once they end done.
+  Any other conversation the space holds is said in the Inbox, and has a Delete that asks once.
+
+  Scenario: A space opens its own conversation, not the run Root started there
+    Given the space "Auth" whose own conversation is "Plan the login"
+    And Root started a run "Fix the tests" in "Auth"
+    When the person opens "Auth"
+    Then "Plan the login" is on screen
+
+  Scenario: A space opens its own conversation, whatever an older release left as its last open
+    Given the space "Auth" whose own conversation is "Plan the login"
+    And "Draft the docs" was connected to "Auth" from elsewhere
+    And an older release left "Draft the docs" as the last open in "Auth"
+    When the person opens "Auth"
+    Then "Plan the login" is on screen
+
+  Scenario: A run that ends done leaves the space by itself, and is not said in the Inbox
+    Given the space "Auth" whose own conversation is "Plan the login"
+    And Root started a run "Fix the tests" in "Auth"
+    And "Fix the tests" is working
+    Then "Auth" lists "Plan the login" and "Fix the tests"
+    When "Fix the tests" ends its turn done
+    And the module writes its record
+    Then "Auth" lists only "Plan the login"
+    And no Inbox item says "Auth" has other conversations
+    And the program still has "Fix the tests"
+
+  Scenario: A run waiting for the person stays until it is answered
+    Given the space "Auth" whose own conversation is "Plan the login"
+    And Root started a run "Fix the tests" in "Auth"
+    When "Fix the tests" ends its turn waiting for the person
+    And the module writes its record
+    Then "Auth" lists "Plan the login" and "Fix the tests"
+
+  Scenario: Another conversation of the space is said in the Inbox, and deleted after one question
+    Given the space "Auth" whose own conversation is "Plan the login"
+    And "Draft the docs" was connected to "Auth" from elsewhere
+    Then the Inbox says "Auth has 1 other conversation besides its own"
+    And the item names "Draft the docs" as "idle"
+    When the person presses Delete beside "Draft the docs" in "Auth"
+    Then they are asked once, with what is lost: "Delete “Draft the docs”? It leaves this space"
+    And "Auth" lists "Plan the login" and "Draft the docs"
+    When they confirm Delete for "Draft the docs" in "Auth"
+    Then they are told it was deleted
+    And they are told "Left on disk"
+    And "Auth" lists only "Plan the login"
+    And no Inbox item says "Auth" has other conversations
+
+  Scenario: Delete is refused while the conversation is working
+    Given the space "Auth" whose own conversation is "Plan the login"
+    And "Draft the docs" was connected to "Auth" from elsewhere
+    And "Draft the docs" is working
+    When the person presses Delete beside "Draft the docs" in "Auth"
+    Then Delete is refused: "is working"
+    And "Auth" lists "Plan the login" and "Draft the docs"
