@@ -12,9 +12,10 @@ import { ID, NOTICES } from '../ids.ts'
 import type { State } from '../program.ts'
 import { api as realApi, type Api } from './api.ts'
 import { NoConversationBar } from './view/bar.tsx'
+import { OthersHere, type OtherHere } from 'kehikot-agent-kit/page/others-here'
 import { ToldPanel } from './view/told.tsx'
 import type { Told } from './api.ts'
-import { DISCONNECT, MAKE_OWN, UNTITLED, NOT_CONNECTED, NOT_OPENED, RESUME, TOLD, VIEW, asksLive, connected, disconnectedLine, itemSession, landingStep, resumeToggle, showStep, viewHeader, NEW } from './view/conversations.ts'
+import { DISCONNECT, MAKE_OWN, NOT_CONNECTED, NOT_OPENED, RESUME, TOLD, VIEW, asksLive, connected, disconnectedLine, optionDetail, itemSession, landingStep, resumeToggle, showStep, viewHeader, NEW, UNTITLED } from './view/conversations.ts'
 import type { Landed } from 'kehikot-agent-kit/page/land-on'
 import { onOpenedLand } from 'kehikot-agent-kit/page/session-view'
 import { ElsewhereQuestion } from 'kehikot-agent-kit/page/elsewhere'
@@ -461,6 +462,18 @@ export function Sessions({
   const leftAlone = Boolean(at && here && !installing && stuck?.left)
   const stuckLabel = stuck ? labels[stuck.session] || [...(here?.sessions ?? []), ...(here?.others ?? [])].find((one) => one.id === stuck.session)?.label || '' : ''
   const wanting = Boolean(at && here && !installing && !view && step?.do === 'install')
+  /* What the place opens, and the others it lists: the ones the strip offers to delete. */
+  const opens = here ? decide(here) : null
+  const others: OtherHere[] = here
+    ? connected(here)
+        .filter((one) => one.id !== (opens?.do === 'open' ? opens.session : null))
+        .map((one) => ({
+          id: one.id,
+          title: one.label,
+          detail: optionDetail(one, Date.now()),
+          busy: one.state === 'working' ? 'Working — delete it once it has finished' : one.state === 'needs-you' ? 'Waiting for you — answer it first' : null,
+        }))
+    : []
 
   /* Drawn without a terminal (protocol 2.70.0): what is on screen is words, not a session to wait for. */
   const wordsOnly = Boolean((cover && cover !== 'waiting' && !(view || installing)) || (!cover && at && refusal && !view) || wanting || questioning || leftAlone)
@@ -784,6 +797,14 @@ export function Sessions({
         </div>
       )}
       {unconnected && !(drawsFooter && hostCopies) && <NoConversationBar started={startedHere} />}
+      {/* The place's other conversations, besides the one it opens: each with a Delete that asks once (the agent kit's). */}
+      {at && here && others.length > 0 && (
+        <OthersHere
+          others={others}
+          Button={Button}
+          ask={(session, confirm) => api.deleteOther(at.projectPath, at.key, session, confirm).finally(() => confirm && setAgain((n) => n + 1))}
+        />
+      )}
 
       {wanting && here && (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-4" data-install={here.program.lacks ? 'update' : 'install'}>

@@ -17,6 +17,7 @@ import { RecordReads, currentAt, listedAt } from 'kehikot-agent-kit/record/reads
 /* Which places list a conversation, and which last opened it: indexed once per version of the record. */
 export { currentAt, listedAt }
 import { restartOf } from 'kehikot-agent-kit/record/restart'
+import { isCleared, sweepRuns } from 'kehikot-agent-kit/record/runs'
 import { belonging, beside, isDetached, type BornAbout, type AssignOptions } from 'kehikot-agent-kit/record/belong'
 
 import { isKehikkoKey, placeKey, readPlaceKey, spaceKeyOf, type Place } from './place.ts'
@@ -250,6 +251,10 @@ export interface SessionEntry {
    * unless it only reads. Written once, when the task starts; a conversation the person opened never has it.
    */
   task?: true
+  /** A person made this run a place's own: it is theirs, and stays (the agent kit's `record/runs`). */
+  kept?: true
+  /** When this run left its place's list, having ended done and idle (the agent kit's `sweepRuns`). Gone when it works again. */
+  cleared?: string
   /**
    * The title the host started it with (`agent.tasks`'s `start { title }`): its label while its program
    * calls it by its first prompt, the brief, after a restart too (`titled` in live.ts). Written once, when it is born.
@@ -620,6 +625,9 @@ export function disconnect(projectPath: string | null | undefined, id: string, n
 /** Whether a person disconnected this conversation and nobody has assigned it since (the kit's). */
 export { isDetached }
 
+/** Whether a run left its place's list once it ended done, and is not working again (the agent kit's). */
+export { isCleared }
+
 /**
  * Bring what is known about a recorded session up to date. Does nothing —
  * and writes nothing — for a session no place lists, or when nothing differs.
@@ -776,8 +784,11 @@ function change(projectPath: string | null | undefined, edit: (places: Places) =
   if (!file.ok) return file
   const read = load(file.value, true)
   if (!read.ok) return read
-  /* An edit that answers false found nothing to do, and nothing is written. */
-  if (edit(read.value) === false) return read
+  /* An edit that answers false found nothing to do, and nothing is written — unless runs that ended done leave
+     their places now (the agent kit's `sweepRuns`: a run is never a place's own or last open, and goes once done). */
+  const declined = edit(read.value) === false
+  const swept = sweepRuns(read.value)
+  if (declined && !swept) return read
   held.write(file.value, `${JSON.stringify(writtenPlaces(read.value), null, 2)}\n`)
   /* What this event read before the change is not what the record holds now. */
   reads.changed()
@@ -874,6 +885,8 @@ function tidy(raw: unknown): Places {
         step?: unknown
         prepare?: unknown
         task?: unknown
+        kept?: unknown
+        cleared?: unknown
         title?: unknown
         folder?: unknown
       }
@@ -903,6 +916,8 @@ function tidy(raw: unknown): Places {
         ...(stepOf(entry.step) ? { step: stepOf(entry.step)! } : {}),
         ...(entry.prepare === true ? { prepare: true as const } : {}),
         ...(entry.task === true ? { task: true as const } : {}),
+        ...(entry.kept === true ? { kept: true as const } : {}),
+        ...(typeof entry.cleared === 'string' ? { cleared: entry.cleared } : {}),
         ...(typeof entry.title === 'string' && entry.title ? { title: entry.title.slice(0, 200) } : {}),
         ...folderOf(entry),
       }
