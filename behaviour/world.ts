@@ -7,7 +7,7 @@ import type { PlacesWorld } from 'kehikot-agent-kit/behaviour/places-steps'
 
 import { answer, type Listing } from '../doors.ts'
 import { here, type HereNeeds } from '../here.ts'
-import { Runs, TICKET, headless, recordRows } from '../live.ts'
+import { Runs, TICKET, headless } from '../live.ts'
 import { placeKey } from '../place.ts'
 import { PROGRAM, databaseFile, type Active, type Program } from '../program.ts'
 import { born, markSession, readPlaces } from '../record.ts'
@@ -203,15 +203,12 @@ export class OpenCodeWorld implements PlacesWorld {
   }
 
   async othersItems(): Promise<{ label: string; detail: string }[]> {
-    const read = readPlaces(this.project)
-    if (!read.ok) throw new Error(read.error)
-    /* The titles the program says, as the module's runs learn them. */
-    const known = await this.program_.sessions(this.project, [...this.ids.values()])
-    const titles = new Map(known.map((one) => [one.id, one.label]))
-    return recordRows(read.value, this.project, Date.now(), titles)
+    /* The module's own Inbox lines, once it has asked the program what it calls the conversations they name. */
+    return (await this.runs.inboxOf(this.project))
       .filter((row) => row.id.startsWith('others-here:'))
       .map((row) => ({ label: row.label, detail: row.detail }))
   }
+
 
   async deletes(space: string, title: string, confirm: boolean): Promise<{ outcome: string; words: string }> {
     const said = await answer('POST', '/api/delete-other', new URLSearchParams(), { projectPath: this.project, key: this.key(space), session: this.id(title), confirm }, TICKET)
