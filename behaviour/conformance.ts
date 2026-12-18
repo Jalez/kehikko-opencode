@@ -1,11 +1,11 @@
-import { afterAll, beforeAll, test } from 'bun:test'
+import { afterAll, beforeAll } from 'bun:test'
 import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 
-import { expectAgentConformance } from 'kehikot-module-protocol/testing'
+import { agentConformanceSteps } from 'kehikot-module-protocol/testing'
 
 import { HOST_DOOR, answer } from '../doors.ts'
 import { START_PATH } from '../adopt.ts'
@@ -29,26 +29,9 @@ const dir = () => {
   made.push(one)
   return one
 }
-afterAll(() => {
-  for (const one of made) rmSync(one, { recursive: true, force: true })
-})
 
 /** This module's own doors on a port the system gave: where a session's program says, through its plugin, that it took its task. */
 let server: Server
-beforeAll(async () => {
-  server = createServer((request, response) => {
-    const url = new URL(request.url ?? '/', 'http://127.0.0.1')
-    request.resume()
-    void answer(request.method ?? 'GET', url.pathname, url.searchParams, null, String(request.headers['x-module-ticket'] ?? '')).then((reply) => response.writeHead(reply?.status ?? 404).end())
-  })
-  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
-  const { port } = server.address() as AddressInfo
-  theRuns().port = () => port
-})
-afterAll(() => {
-  theRuns().port = () => null
-  server.close()
-})
 
 
 /**
@@ -104,7 +87,7 @@ async function resumed(conversation: string): Promise<{ ok: true } | { ok: false
 function standIn(behaviour: { bootMs: number; fails?: boolean }): () => void {
   const bin = dir()
   for (const name of ['opencode', 'opencode.ts']) {
-    copyFileSync(join(import.meta.dir, 'stand-in', name), join(bin, name))
+    copyFileSync(join(import.meta.dir, '..', 'test', 'stand-in', name), join(bin, name))
     chmodSync(join(bin, name), 0o755)
   }
   const had = { PATH: process.env.PATH, STANDIN_BOOT_MS: process.env.STANDIN_BOOT_MS, STANDIN_BOOT_FAILS: process.env.STANDIN_BOOT_FAILS, STANDIN_RUNS: process.env.STANDIN_RUNS, STANDIN_WHERE: process.env.STANDIN_WHERE }
@@ -136,7 +119,11 @@ const OUTSIDE = 'ses_44444444444444444444444444444444'
 const LAUNCHED = 'ses_55555555555555555555555555555555'
 const WRITING = { epic: 'thesis', parts: [], kehikko: { key: 'k1a2b3c4' }, kehikkoName: 'writing' }
 
-test('meets the agent-module conformance', async () => {
+/**
+ * The shared conformance's steps (`agent-conformance.feature`, protocol 2.200.0), with the options this module's
+ * conformance test passed `expectAgentConformance`. Nothing is made until the first scenario needs it.
+ */
+export const conformanceSteps = agentConformanceSteps(async () => {
   const project = dir()
   /* A repository, for the worktrees a task is sent to (protocol 2.117.0). */
   git(project, 'init', '-q', '-b', 'main')
@@ -159,7 +146,7 @@ test('meets the agent-module conformance', async () => {
     hostHas: async (folder) => folder === project,
     told: (path, assigned) => runs.told(path, assigned),
   }
-  await expectAgentConformance({
+  return {
     manifest: MANIFEST,
     door: (method, path, query, body) => answer(method, path, query, body, null),
     project,
@@ -206,5 +193,26 @@ test('meets the agent-module conformance', async () => {
         resume: resumed,
       },
     },
+  }
+})
+
+/** What the conformance's run needs around it: the folders it made go, and this module's doors on a port (when it has any). */
+export function conformanceHooks(): void {
+  afterAll(() => {
+    for (const one of made) rmSync(one, { recursive: true, force: true })
   })
-}, 60_000)
+  beforeAll(async () => {
+    server = createServer((request, response) => {
+      const url = new URL(request.url ?? '/', 'http://127.0.0.1')
+      request.resume()
+      void answer(request.method ?? 'GET', url.pathname, url.searchParams, null, String(request.headers['x-module-ticket'] ?? '')).then((reply) => response.writeHead(reply?.status ?? 404).end())
+    })
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    const { port } = server.address() as AddressInfo
+    theRuns().port = () => port
+  })
+  afterAll(() => {
+    theRuns().port = () => null
+    server.close()
+  })
+}

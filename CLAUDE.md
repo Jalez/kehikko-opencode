@@ -8,13 +8,14 @@ cannot do here.
 
 ## Behaviour is tested end to end
 
-- What the module does is tested by end-to-end scenarios against the real module, and by the shared
-  conformance in `test/agent-conformance.test.ts`. The scenarios are hand-written Gherkin in `behaviour/*.feature`,
+- What the module does is tested by end-to-end scenarios against the real module, and by the protocol's
+  shared `agent-conformance.feature` (its steps are the protocol's, given this module's door in `behaviour/conformance.ts`).
+  The scenarios are hand-written Gherkin in `behaviour/*.feature`,
   bound to step definitions (the agent kit's shared steps, and this module's own) and run by
   `behaviour/features.test.ts` in the world of `behaviour/world.ts`. A sentence with no definition, or a definition
   no feature uses, fails. There are no unit or integration tests: new behaviour
   comes with its scenario.
-- `test/` holds only the conformance and its stand-in (`test/stand-in/opencode`), the shared preload
+- `test/` holds only the stand-in the scenarios run (`test/stand-in/opencode`), the shared preload
   (`test/setup.ts`), and checks of the checkout: rows, the agent kit's pin.
 
 ## The rules
