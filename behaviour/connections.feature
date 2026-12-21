@@ -1,3 +1,4 @@
+@UC-OPENCODE-5
 Feature: Disconnect and reconnect a conversation
 
   Scenario: Recover the same session after disconnecting it

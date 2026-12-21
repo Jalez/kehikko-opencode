@@ -1,3 +1,4 @@
+@UC-OPENCODE-2
 @world:security
 Feature: A module's edit guard holds a conversation's edits
   A module on the kehikko may refuse edits in a main checkout. The session's plugin asks the module before every

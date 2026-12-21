@@ -6,17 +6,7 @@ The same suite runs the pinned protocol’s testing/agent-conformance.feature th
 
 Run `bun test` as in module CI. Each scenario below names a journey in its linked feature.
 
-## [A module's edit guard holds a conversation's edits](../behaviour/edit-guards.feature)
-
-- An edit in the project's main checkout is refused with the module's words
-- Edits in a worktree, or outside any checkout, go through
-
-## [Only the person's own Kehikot is answered](../behaviour/launch-key.feature)
-
-- The module answers a program only with Kehikot's launch key
-- A conversation's doors carry the launch key, in a file only the person can read
-
-## [One conversation per space](../behaviour/one-conversation.feature)
+## UC-OPENCODE-1 [One conversation per space](../behaviour/one-conversation.feature)
 
 - A space opens its own conversation, not the run Root started there
 - A space opens its own conversation, whatever an older release left as its last open
@@ -25,7 +15,17 @@ Run `bun test` as in module CI. Each scenario below names a journey in its linke
 - Another conversation of the space is said in the Inbox, and deleted after one question
 - Delete is refused while the conversation is working
 
-## [A conversation is placed only by the person or by Kehikot](../behaviour/placement.feature)
+## UC-OPENCODE-2 [Keep edits in the right checkout](../behaviour/edit-guards.feature)
+
+- An edit in the project's main checkout is refused with the module's words
+- Edits in a worktree, or outside any checkout, go through
+
+## UC-OPENCODE-3 [Authenticate Kehikot and protect its launch key](../behaviour/launch-key.feature)
+
+- The module answers a program only with Kehikot's launch key
+- A conversation's doors carry the launch key, in a file only the person can read
+
+## UC-OPENCODE-4 [Control who can place or identify a conversation](../behaviour/placement.feature)
 
 - Only Kehikot may file a conversation through the module
 - Only Kehikot may ask which conversations worked on a change
@@ -34,24 +34,39 @@ Run `bun test` as in module CI. Each scenario below names a journey in its linke
 - /kehikot-here refuses a conversation in a folder Kehikot does not hold
 - A conversation cannot send a message as another by giving its key
 
-## [Work with OpenCode](../behaviour/program.feature)
+## UC-OPENCODE-5 [Disconnect and reconnect a conversation](../behaviour/connections.feature)
+
+- Recover the same session after disconnecting it
+
+## UC-OPENCODE-6 [Prepare, start and resume a session](../behaviour/program.feature)
 
 - Start and resume the selected conversation
 - Prepare without changing the project
+
+## UC-OPENCODE-7 [Follow a turn and respond to interruptions](../behaviour/program.feature)
+
 - Follow the turn through a request for help
-- Read the invocation rule for a manual skill
 - Recognise an active terminal without following a session in its brief
-- Choose another conversation and control context
-- Connect an unplaced conversation
-- Recover after the project moves
-- Inspect a failed installation and retry
 
-## [Disconnect and reconnect a conversation](../behaviour/connections.feature)
-
-- Disconnect without losing the underlying conversation, then make it the space’s own again.
-
-## [More session journeys](../behaviour/program.feature)
+## UC-OPENCODE-8 [Choose settings and permissions for a session](../behaviour/program.feature)
 
 - Apply the project model and agent
 - Ask before editing or running commands
+
+## UC-OPENCODE-9 [Discover and invoke a skill](../behaviour/program.feature)
+
+- Read the invocation rule for a manual skill
+
+## UC-OPENCODE-10 [Find conversations and manage context](../behaviour/program.feature)
+
+- Choose another conversation and control context
 - Read the meter after a cached response
+
+## UC-OPENCODE-11 [Connect a session to its project](../behaviour/program.feature)
+
+- Connect an unplaced conversation
+- Recover after the project moves
+
+## UC-OPENCODE-12 [Retry a failed installation](../behaviour/program.feature)
+
+- Inspect a failed installation and retry
