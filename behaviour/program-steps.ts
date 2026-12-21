@@ -23,8 +23,7 @@ export class ProgramWorld {
   }
 }
 
-export const programSteps = defineSteps<ProgramWorld>(step => {
-
+const launchSteps = defineSteps<ProgramWorld>(step => {
   // Start and resume the selected conversation
   step("a new OpenCode conversation", w => {
     w.id = PROGRAM.newId()
@@ -58,7 +57,9 @@ export const programSteps = defineSteps<ProgramWorld>(step => {
   step("the conversation works, needs me and finishes in order", w => {
     expect(w.events.map(event => PROGRAM.signal(event))).toEqual(['working', 'needs-you', 'finished'])
   })
+})
 
+const skillAndPromptSteps = defineSteps<ProgramWorld>(step => {
   // Read the invocation rule for a manual skill
   step("a module offers a manual skill", w => {
     w.text = 'show-plan'
@@ -78,7 +79,9 @@ export const programSteps = defineSteps<ProgramWorld>(step => {
   step("only the resumed conversation is running", w => {
     expect([...readPs(w.text)]).toEqual([[w.id, 42]])
   })
+})
 
+const controlSteps = defineSteps<ProgramWorld>(step => {
   // Choose another conversation and control context
   step("the introduction is open beside a build conversation", w => {
     w.controls = rows[0]!
@@ -123,7 +126,9 @@ export const programSteps = defineSteps<ProgramWorld>(step => {
   step("the footer offers install-log and try-again", w => {
     expect(w.args).toEqual(expect.arrayContaining(["install-log", "try-again"]))
   })
+})
 
+const projectSteps = defineSteps<ProgramWorld>(step => {
   step("a provider and model selected for the project", w => {
     w.text = 'local/coder'
   })
@@ -156,6 +161,8 @@ export const programSteps = defineSteps<ProgramWorld>(step => {
     expect(contextOf(readUsage(emptyGauge(), usage, 1))).toMatchObject({ tokens: 20000, percent: 20 })
   })
 })
+
+export const programSteps = [...launchSteps, ...skillAndPromptSteps, ...controlSteps, ...projectSteps]
 
 const auth = { epic: 'auth', parts: [], kehikko: { key: 'k1a2b3c4' }, kehikkoName: 'Development' }
 
