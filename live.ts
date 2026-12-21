@@ -780,6 +780,47 @@ export function rememberPlaced(token: string, projectPath: string): void {
  * keeps the epic and the kehikko.
  */
 export function activityRows(runs: Iterable<Run>, project: string | null = null, unviewed: Iterable<Unviewed> = [], more: Iterable<ActivityRow> = []): ActivityRow[] {
+  const rows = liveActivity(runs, project)
+  /* The background sessions of the project's places that no run here is a view of (`Unviewed`).
+     One row per session: a run holding the same session is the one that says it. */
+  const said = new Set(rows.map((row) => row.id))
+  for (const one of unviewed) {
+    if (!one.state || said.has(one.session)) continue
+    /* No turn yet, or a question seen before: not news (`needsYou`). */
+    if (one.state === 'needs-you' && (!one.turned || one.seen)) continue
+    if (project !== null && one.projectPath !== project) continue
+    said.add(one.session)
+    const placed = activityPlace(one.at)
+    const place: NonNullable<ActivityRow['place']> = placed ?? {}
+    rows.push({
+      id: one.session,
+      state: ACTIVITY_STATE[one.state],
+      label: clip(saidName({ label: one.label, projectPath: one.projectPath, id: one.session }), ACTIVITY_LABEL),
+      ...(one.state === 'needs-you' ? { group: WAITING } : {}),
+      ...(Object.keys(place).length > 0 ? { place } : {}),
+      since: one.since,
+      detail: clip(one.state === 'needs-you' ? needsYouDetail(null, placed) : one.state === 'finished' ? 'turn ended' : 'working', ACTIVITY_DETAIL),
+      project: one.projectPath,
+    })
+  }
+  /* What the conversations' records say besides their state: work a restart cut off, one woken after it (`recover`). */
+  for (const row of more) {
+    if (project !== null && row.project !== project) continue
+    /* What a conversation said its finished turn was (`tellAdopted`, #748) stands for the plain finished line its state makes. */
+    const plain = said.has(row.id) && row.state === 'done' && row.session === row.id ? rows.findIndex((one) => one.id === row.id && one.state === 'done' && !one.event) : -1
+    if (plain >= 0) {
+      rows[plain] = row
+      continue
+    }
+    if (said.has(row.id)) continue
+    said.add(row.id)
+    rows.push(row)
+  }
+  rows.sort((a, b) => ACTIVITY_ORDER[a.state] - ACTIVITY_ORDER[b.state] || b.since - a.since || a.id.localeCompare(b.id))
+  return rows.slice(0, ACTIVITY_ITEMS)
+}
+
+function liveActivity(runs: Iterable<Run>, project: string | null): ActivityRow[] {
   const rows: ActivityRow[] = []
   for (const run of runs) {
     if (run.what !== 'session' || run.ended) continue
@@ -846,43 +887,7 @@ export function activityRows(runs: Iterable<Run>, project: string | null = null,
       project: run.projectPath,
     })
   }
-  /* The background sessions of the project's places that no run here is a view of (`Unviewed`).
-     One row per session: a run holding the same session is the one that says it. */
-  const said = new Set(rows.map((row) => row.id))
-  for (const one of unviewed) {
-    if (!one.state || said.has(one.session)) continue
-    /* No turn yet, or a question seen before: not news (`needsYou`). */
-    if (one.state === 'needs-you' && (!one.turned || one.seen)) continue
-    if (project !== null && one.projectPath !== project) continue
-    said.add(one.session)
-    const placed = activityPlace(one.at)
-    const place: NonNullable<ActivityRow['place']> = placed ?? {}
-    rows.push({
-      id: one.session,
-      state: ACTIVITY_STATE[one.state],
-      label: clip(saidName({ label: one.label, projectPath: one.projectPath, id: one.session }), ACTIVITY_LABEL),
-      ...(one.state === 'needs-you' ? { group: WAITING } : {}),
-      ...(Object.keys(place).length > 0 ? { place } : {}),
-      since: one.since,
-      detail: clip(one.state === 'needs-you' ? needsYouDetail(null, placed) : one.state === 'finished' ? 'turn ended' : 'working', ACTIVITY_DETAIL),
-      project: one.projectPath,
-    })
-  }
-  /* What the conversations' records say besides their state: work a restart cut off, one woken after it (`recover`). */
-  for (const row of more) {
-    if (project !== null && row.project !== project) continue
-    /* What a conversation said its finished turn was (`tellAdopted`, #748) stands for the plain finished line its state makes. */
-    const plain = said.has(row.id) && row.state === 'done' && row.session === row.id ? rows.findIndex((one) => one.id === row.id && one.state === 'done' && !one.event) : -1
-    if (plain >= 0) {
-      rows[plain] = row
-      continue
-    }
-    if (said.has(row.id)) continue
-    said.add(row.id)
-    rows.push(row)
-  }
-  rows.sort((a, b) => ACTIVITY_ORDER[a.state] - ACTIVITY_ORDER[b.state] || b.since - a.since || a.id.localeCompare(b.id))
-  return rows.slice(0, ACTIVITY_ITEMS)
+  return rows
 }
 
 /** A turn's end that needs the person, as a notice says it: the event's words, then its own. */
@@ -3232,7 +3237,18 @@ export class Runs {
       this.log(`opencode: the installer could not be started — ${error instanceof Error ? error.message : String(error)}`)
       return { code: CLOSED.failed, why: 'the installer could not be started on this machine' }
     }
-    const run: Run = {
+    const run = this.installRun(pty, screen)
+    this.runs.set(INSTALL, run)
+    this.installs.set(run, { line, output: '' })
+    this.log(`opencode: installing, on a press in the page — ${line}`)
+    run.screen.write(`$ ${line}\r\n`)
+    this.follow(run)
+    this.attach(run, viewer, asked.cols, asked.rows, 'install')
+    return run
+  }
+
+  private installRun(pty: Pty, screen: Screen): Run {
+    return {
       what: 'install',
       id: INSTALL,
       settled: null,
@@ -3288,13 +3304,6 @@ export class Runs {
       idleAt: 0,
       prompt: emptyPrompt(),
     }
-    this.runs.set(INSTALL, run)
-    this.installs.set(run, { line, output: '' })
-    this.log(`opencode: installing, on a press in the page — ${line}`)
-    run.screen.write(`$ ${line}\r\n`)
-    this.follow(run)
-    this.attach(run, viewer, asked.cols, asked.rows, 'install')
-    return run
   }
 
   /**
@@ -3615,29 +3624,7 @@ function hold(ws: Connection, runs: Runs, log: (line: string) => void): Held {
       return
     }
 
-    /* Every frame after the first is an envelope: `d` is what the emulator
-       sent (typing, and its own replies), `r` a resize, `w` whether the view
-       is the one on screen, `c` a person's press of Compact or Clear (one of
-       two words, typed only when the session is at its prompt), and anything
-       else is dropped rather than typed into somebody's session. */
-    let said: unknown
-    try {
-      said = JSON.parse(text)
-    } catch {
-      return
-    }
-    if (typeof said !== 'object' || said === null) return
-    const frame = said as Record<string, unknown>
-    if (typeof frame.d === 'string') return runs.type(run, frame.d)
-    if (typeof frame.w === 'boolean') return runs.look(run, viewer, frame.w)
-    if (frame.c === 'compact' || frame.c === 'clear') {
-      const done = runs.command(run, frame.c)
-      return viewer.say({ commanded: { which: frame.c, ok: done === true, ...(done === true ? {} : { why: done }) } })
-    }
-    if (typeof frame.r === 'object' && frame.r !== null) {
-      const asked = frame.r as { cols?: unknown; rows?: unknown }
-      runs.resize(run, size(asked.cols, 20, 500, 80), size(asked.rows, 5, 200, 24))
-    }
+    return handleFrame(text, runs, run, viewer)
   }
 
   const gone = () => {
@@ -3646,4 +3633,30 @@ function hold(ws: Connection, runs: Runs, log: (line: string) => void): Held {
     if (run) runs.detach(run, viewer)
   }
   return { heard, gone }
+}
+
+function handleFrame(text: string, runs: Runs, run: Run, viewer: Viewer) {
+  /* Every frame after the first is an envelope: `d` is what the emulator
+     sent (typing, and its own replies), `r` a resize, `w` whether the view
+     is the one on screen, `c` a person's press of Compact or Clear (one of
+     two words, typed only when the session is at its prompt), and anything
+     else is dropped rather than typed into somebody's session. */
+  let said: unknown
+  try {
+    said = JSON.parse(text)
+  } catch {
+    return
+  }
+  if (typeof said !== 'object' || said === null) return
+  const frame = said as Record<string, unknown>
+  if (typeof frame.d === 'string') return runs.type(run, frame.d)
+  if (typeof frame.w === 'boolean') return runs.look(run, viewer, frame.w)
+  if (frame.c === 'compact' || frame.c === 'clear') {
+    const done = runs.command(run, frame.c)
+    return viewer.say({ commanded: { which: frame.c, ok: done === true, ...(done === true ? {} : { why: done }) } })
+  }
+  if (typeof frame.r === 'object' && frame.r !== null) {
+    const asked = frame.r as { cols?: unknown; rows?: unknown }
+    runs.resize(run, size(asked.cols, 20, 500, 80), size(asked.rows, 5, 200, 24))
+  }
 }
