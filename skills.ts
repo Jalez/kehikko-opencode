@@ -1,206 +1,16 @@
-import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-
-import { WELL_KNOWN, isKehikkoBound, missingNeeds, moduleSkillsSchema, needSaid, skillPath, skillTextIssue, type EverywhereSkill, type KehikkoSkill, type ModuleSkill, type ProvidingManifest } from 'kehikot-module-protocol'
-import { originFor, preferred, registryDir } from 'kehikot-module-protocol/serve'
+import { WELL_KNOWN, isKehikkoBound, missingNeeds, moduleSkillsSchema, needSaid, skillPath, skillTextIssue, type EverywhereSkill, type KehikkoSkill, type ProvidingManifest } from 'kehikot-module-protocol'
+import { registryDir } from 'kehikot-module-protocol/serve'
 import { writeWhenChanged, type TextFiles } from 'kehikot-agent-kit/record/quiet'
-
 import { configDirOf, mcpOf, type SessionDoor } from './doorConfig.ts'
-import { ID, PREFERRED_PORT } from './manifest.ts'
+import { ID } from './manifest.ts'
 import { GUARDED_TOOLS } from './tools.ts'
 import { PLACE_TOKEN } from './record.ts'
 import { stableAddress } from './restarted.ts'
 import { DEFAULTS, permissionOf, type Settings, type SpaceRunRule } from './settings.ts'
-
-/**
- * A session's own folder — everything an OpenCode session started here is given for its one
- * process — and the skills in it, in OpenCode's own format.
- *
- * ## One folder per session: `OPENCODE_CONFIG_DIR`
- *
- * OpenCode reads the folder `OPENCODE_CONFIG_DIR` names as one more configuration folder, after the
- * person's global one and the project's `.opencode` folders (anomalyco/opencode
- * `config/paths.ts`, `config/config.ts`, read at v1.19.5): its `opencode.json` is merged over
- * theirs, its `plugins/*.js` are loaded, its `skills/<name>/SKILL.md` are found. So a session is
- * started with a folder of its own (`sessionKit`), 0700 in this user's temporary folder, holding:
- *
- *     opencode.json          the kehikko's MCP doors (`mcp`), and the skills only the person runs (`permission.skill`)
- *     plugins/kehikot.js     the plugin: state, the told notes, `kehikot_here` (plugin/opencode/kehikot.js)
- *     skills/<name>/SKILL.md the skills of the session's kehikko, and the ones the person wrote for it
- *     kehikot/               what the plugin reads: the place token, this module's origin and registration, Kehikot's stable address for it
- *     .gitignore             written here so that OpenCode does not
- *
- * The folder itself is made read-only (0500) once written: OpenCode installs `@opencode-ai/plugin`
- * into every configuration folder it can write to, which would fetch from npm; one it cannot write
- * to it leaves alone (`Npm.install`, `canWrite`). The plugin needs nothing installed. `kehikot/`
- * inside stays the module's to write (what the session was told). The folder is removed when the
- * session ends (`removeKit`). Nothing in the person's own OpenCode configuration is written, and no
- * skill is installed anywhere another session reads: unlike Codex, OpenCode has a per-run skills
- * folder.
- *
- * ## OpenCode's skills, as found (v1.19.5, its docs and its source)
- *
- * A skill is a folder with a `SKILL.md` whose front matter has `name` (lowercase words joined by
- * dashes, the folder's name) and `description` — the open agent-skills format, the same as Claude
- * Code's. OpenCode lists every skill it finds in the description of its `skill` tool, which the
- * model calls to load one, AND makes each a slash command (`/name`, `command/index.ts`): typed by
- * the person, the skill's text is the prompt, with `$ARGUMENTS` and `` !`command` `` lines filled in
- * exactly as Claude Code fills them. A skill found later in the folder order wins a name, so this
- * folder's skills win over the person's `~/.claude/skills` of the same name (OpenCode reads that
- * folder too) for this one session. `permission.skill: { <name>: "deny" }` hides a skill from the
- * model's `skill` tool; its `/name` command still works for the person.
- *
- * ## Which skills
- *
- * First the skills the person wrote for the session's kehikko (protocol 2.53.0, `kehikkoSkills` in
- * the host's answer), written as the host handed them: a name the person chose is theirs. Then this module's own (`kehikot-here`), every skill of every module on the session's kehikko (those
- * whose door the host gave it), read at that module's origin, and the skills the host keeps for
- * every conversation (`everywhere`, protocol 2.23.0). A kehikko-bound skill (protocol 2.12.0,
- * `needs`) only when every need is met by a module on the kehikko — judged on their manifests
- * (protocol 2.21.0). The first to offer a name keeps it.
- *
- * ## Written for Claude Code, given to OpenCode
- *
- * The modules' skills are written for Claude Code. What differs (`forOpenCode`):
- * `${CLAUDE_SESSION_ID}` becomes `$KEHIKOT_OPENCODE_SESSION`, which the plugin puts in the
- * environment of every command OpenCode runs (`shell.env`, and the process's own for a skill's
- * `` !`command` `` lines); `disable-model-invocation: true` becomes a `deny` for the model; and the
- * text gets one note for when the model loads it itself, which fills in neither `$ARGUMENTS` nor
- * `` !`command` ``. Claude Code's own front matter (`allowed-tools`, `argument-hint`, …) goes.
- */
-
-/** This module's own skill templates: `plugin/skills/<name>/SKILL.md`, with the origin filled in. */
-export const PLUGIN_DIR = join(import.meta.dirname, 'plugin')
-/** The plugin a session is given (`plugins/kehikot.js` in its folder). */
-export const PLUGIN_FILE = join(PLUGIN_DIR, 'opencode', 'kehikot.js')
-
-export const ORIGIN_SLOT = '{{origin}}'
-export const VERSION_SLOT = '{{version}}'
-
-interface Offered {
-  name: string
-  summary: string
-}
-
-const OFFERED: readonly Offered[] = [
-  {
-    name: 'kehikot-here',
-    summary: 'Type /kehikot-here in an OpenCode conversation to assign that conversation to the kehikko on screen in Kehikot.',
-  },
-]
-
-const LOOPBACK_ORIGIN = /^http:\/\/127\.0\.0\.1:\d{1,5}$/
-
-let served = originFor(preferred(PREFERRED_PORT))
-
-/** Say the origin this process is really on (`http://127.0.0.1:<port>`). Refuses anything else. */
-export function serveFrom(origin: string): void {
-  if (!LOOPBACK_ORIGIN.test(origin)) throw new Error(`not a loopback origin: ${JSON.stringify(origin)}`)
-  served = origin
-}
-
-export function skillTemplate(name: string): string | null {
-  if (!OFFERED.some((one) => one.name === name)) return null
-  return readFileSync(join(PLUGIN_DIR, 'skills', name, 'SKILL.md'), 'utf8')
-}
-
-const sha12 = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 12)
-
-export function fill(template: string, origin: string): { text: string; version: string } {
-  const placed = template.replaceAll(ORIGIN_SLOT, origin)
-  const version = sha12(placed)
-  return { text: placed.replaceAll(VERSION_SLOT, version), version }
-}
-
-export function skillText(name: string, origin = served): string | null {
-  const template = skillTemplate(name)
-  return template === null ? null : fill(template, origin).text
-}
-
-/**
- * This module's skills, with their versions: the manifest's `declares.skills` (doors.ts). Written
- * for OpenCode, and the manifest says this module gives them to its sessions itself
- * (`installsSkills`, protocol 2.23.0), so a host shows them and installs none of them for Claude Code.
- */
-export function skillDeclarations(origin = served): ModuleSkill[] {
-  return OFFERED.map((one) => ({ name: one.name, summary: one.summary, version: fill(skillTemplate(one.name)!, origin).version }))
-}
-
-export function skillAt(path: string): { name: string; text: string } | null {
-  for (const one of OFFERED) {
-    if (skillPath(one.name) !== path) continue
-    const text = skillText(one.name)
-    if (text === null || skillTextIssue(text, one.name)) return null
-    return { name: one.name, text }
-  }
-  return null
-}
-
-export const isSkillPath = (path: string): boolean => OFFERED.some((one) => skillPath(one.name) === path)
-
-/* ------------------------------------------------------------------------ *
- * A Claude Code skill, said for OpenCode
- * ------------------------------------------------------------------------ */
-
-/** What a skill is, once it is OpenCode's: its text, and what its list entry says. */
-export interface OpenCodeSkill {
-  name: string
-  description: string
-  /** False when the skill is only for the person to run (`disable-model-invocation: true`): denied to the model. */
-  implicit: boolean
-  text: string
-}
-
-const FRONT = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/
-
-/** The front matter's simple `key: value` lines; a quoted value is unquoted. */
-function frontOf(text: string): { fields: Map<string, string>; body: string } {
-  const match = FRONT.exec(text)
-  const fields = new Map<string, string>()
-  if (!match) return { fields, body: text }
-  for (const raw of match[1]!.split(/\r?\n/)) {
-    const said = /^([A-Za-z][A-Za-z0-9_-]*)\s*:\s*(.*)$/.exec(raw)
-    if (!said) continue
-    let value = said[2]!.trim()
-    if (value.startsWith('"') && value.endsWith('"') && value.length > 1) {
-      try {
-        value = JSON.parse(value) as string
-      } catch {
-        value = value.slice(1, -1)
-      }
-    } else if (value.startsWith("'") && value.endsWith("'") && value.length > 1) value = value.slice(1, -1).replaceAll("''", "'")
-    fields.set(said[1]!.toLowerCase(), value)
-  }
-  return { fields, body: text.slice(match[0].length) }
-}
-
-/** A YAML double-quoted scalar. */
-const yamlString = (text: string): string => JSON.stringify(text.replace(/[\r\n]+/g, ' '))
-
-const LOADED_COMMAND = /^!`([^`]+)`\s*$/m
-
-/** The variable the plugin sets to the conversation's own id, for every command OpenCode runs. */
-export const SESSION_VARIABLE = 'KEHIKOT_OPENCODE_SESSION'
-
-/**
- * A skill written for Claude Code, as OpenCode is given it (see "Written for Claude Code, given to
- * OpenCode" above). Pure. A text that has none of Claude Code's own syntax is the same text with
- * OpenCode's front matter.
- */
-export function forOpenCode(text: string, name: string): OpenCodeSkill {
-  const { fields, body } = frontOf(text)
-  const implicit = fields.get('disable-model-invocation')?.toLowerCase() !== 'true'
-  const description = (fields.get('description') ?? '').slice(0, 1000) || `The ${name} skill.`
-  const said = body.replaceAll('${CLAUDE_SESSION_ID}', `$${SESSION_VARIABLE}`)
-  const notes: string[] = []
-  if (LOADED_COMMAND.test(said)) notes.push(`A line \`!\`command\`\` is run by OpenCode when the person types \`/${name}\`, and its output stands in its place. If you loaded this skill yourself and see such a line, run that command first with your shell tool and read its output as what stands there.`)
-  if (said.includes('$ARGUMENTS')) notes.push(`\`$ARGUMENTS\` is whatever the person wrote after \`/${name}\` (OpenCode fills it in when they type the command; nothing, when they wrote nothing).`)
-  if (!implicit) notes.push(`Only the person runs this skill, by typing \`/${name}\`. Never use it on your own.`)
-  const front = ['---', `name: ${name}`, `description: ${yamlString(description)}`, '---', ''].join('\n')
-  const note = notes.length ? `> For OpenCode: ${notes.join(' ')}\n\n` : ''
-  return { name, description, implicit, text: `${front}${note}${said.replace(/^\s*\n/, '')}` }
-}
+import { type OpenCodeSkill, forOpenCode, skillDeclarations, skillText, PLUGIN_FILE, served } from './skillTemplates.ts'
+export { PLUGIN_DIR, PLUGIN_FILE, ORIGIN_SLOT, VERSION_SLOT, serveFrom, skillTemplate, fill, skillText, skillDeclarations, skillAt, isSkillPath, type OpenCodeSkill, SESSION_VARIABLE, forOpenCode } from './skillTemplates.ts'
 
 /* ------------------------------------------------------------------------ *
  * A session's folder, gathered and written
@@ -338,6 +148,47 @@ export function writeUnguarded(dir: string, line: string): boolean {
  */
 export async function sessionKit(doors: readonly SessionDoor[], options: GatherOptions = {}): Promise<Kit> {
   const log = options.log ?? (() => {})
+  const { found } = await gatherSkills(doors, options, log)
+  const base = configDirOf(options.base)
+  mkdirSync(base, { recursive: true, mode: 0o700 })
+  chmodSync(base, 0o700)
+  const dir = mkdtempSync(join(base, 'session-'))
+  chmodSync(dir, 0o700)
+
+  const skills: Listed[] = []
+  for (const [name, one] of found) {
+    mkdirSync(join(dir, 'skills', name), { recursive: true, mode: 0o700 })
+    writeFileSync(join(dir, 'skills', name, 'SKILL.md'), one.skill.text, { mode: 0o600 })
+    skills.push({ name, description: one.skill.description, implicit: one.skill.implicit, module: one.module, by: one.by, state: 'callable', ...(one.kehikko ? { kehikko: true as const } : {}) })
+  }
+  mkdirSync(join(dir, 'plugins'), { mode: 0o700 })
+  writeFileSync(join(dir, 'plugins', 'kehikot.js'), readFileSync(PLUGIN_FILE), { mode: 0o600 })
+  writeFileSync(join(dir, 'opencode.json'), `${JSON.stringify(configOf(doors, skills, options.settings ?? DEFAULTS, options.readOnly === true), null, 2)}\n`, { mode: 0o600 })
+  writeFileSync(join(dir, '.gitignore'), 'node_modules\npackage.json\npackage-lock.json\nbun.lock\n.gitignore\n', { mode: 0o600 })
+
+  mkdirSync(join(dir, 'kehikot'), { mode: 0o700 })
+  writeFileSync(join(dir, 'kehikot', 'skills.json'), JSON.stringify(skills), { mode: 0o600 })
+  /* The tools the plugin asks the guards about, and the keys of their args it sends (protocol 2.80.0, `GUARDED_TOOLS`). */
+  writeFileSync(join(dir, 'kehikot', 'tools.json'), JSON.stringify(GUARDED_TOOLS), { mode: 0o600 })
+  /* A run for a space: the questions its plugin answers for it ("Permission mode for runs that spaces start"). One that only reads gets none. */
+  if (options.spaceRun && options.readOnly !== true) writeFileSync(join(dir, SPACE_RUN_FILE), JSON.stringify(options.spaceRun), { mode: 0o600 })
+  writeFileSync(join(dir, 'kehikot', 'pid'), String(process.pid), { mode: 0o600 })
+  if (options.token && PLACE_TOKEN.test(options.token)) {
+    writeFileSync(join(dir, 'kehikot', 'token'), options.token, { mode: 0o600 })
+    writeFileSync(join(dir, 'kehikot', 'origin'), served, { mode: 0o600 })
+    writeFileSync(join(dir, 'kehikot', 'registration'), options.registration ?? join(registryDir(), `${ID}.json`), { mode: 0o600 })
+    /* Kehikot's stable address for this module (restarted.ts): asked first by the plugin, so a module that came back on another port is found through the host. */
+    const stable = stableAddress(doors, ID)
+    if (stable) writeFileSync(join(dir, 'kehikot', 'stable'), stable, { mode: 0o600 })
+    if (options.unguarded) writeUnguarded(dir, options.unguarded)
+  }
+  /* Read-only from here on: OpenCode writes nothing into it (see "One folder per session"). */
+  for (const sub of ['skills', 'plugins']) lock(join(dir, sub))
+  chmodSync(dir, 0o500)
+  return { dir, skills }
+}
+
+async function gatherSkills(doors: readonly SessionDoor[], options: GatherOptions, log: NonNullable<GatherOptions['log']>) {
   const found = new Map<string, Gathered>()
   const take = (name: string, one: Omit<Gathered, 'skill'> & { text: string }) => {
     if (!SKILL_NAME.test(name) || name.length > 64) {
@@ -361,6 +212,35 @@ export async function sessionKit(doors: readonly SessionDoor[], options: GatherO
   }
   for (const one of skillDeclarations()) take(one.name, { text: skillText(one.name)!, module: ID, by: 'OpenCode', bound: false })
 
+  const { gathered, nameOf } = await moduleSkills(doors, options, log)
+  for (const list of gathered) {
+    for (const one of list) take(one.skill.name, { text: one.text, module: one.module, by: nameOf(one.module), bound: isKehikkoBound(one.skill) })
+  }
+
+  /* The skills the host keeps for every conversation: this module's own from here, every other's from the origin the host names. */
+  const texts = await Promise.all(
+    (options.everywhere ?? []).map(async (one) => {
+      if (found.has(one.name)) return { one, text: null }
+      if (one.module === ID) return { one, text: skillText(one.name) }
+      if (!HERE_ORIGIN.test(one.origin)) {
+        log(`opencode: skill ${one.name} from ${one.module} left out — ${one.origin} is not on this computer`)
+        return { one, text: null }
+      }
+      const got = await getText(one.origin, skillPath(one.name), options)
+      if (!got || got.status !== 200 || skillTextIssue(got.body, one.name)) {
+        log(`opencode: skill ${one.name} from ${one.module}, kept for every conversation, could not be read at ${one.origin} — left out of this session`)
+        return { one, text: null }
+      }
+      return { one, text: got.body }
+    }),
+  )
+  for (const { one, text } of texts) {
+    if (text !== null) take(one.name, { text, module: one.module, by: one.module === 'kehikko' ? 'Kehikot' : nameOf(one.module), bound: false })
+  }
+  return { found }
+}
+
+async function moduleSkills(doors: readonly SessionDoor[], options: GatherOptions, log: NonNullable<GatherOptions['log']>) {
   const origins = new Map<string, string>()
   for (const door of doors) {
     if (door.module === ID) continue
@@ -425,68 +305,7 @@ export async function sessionKit(doors: readonly SessionDoor[], options: GatherO
       })
     }).map((one) => one.catch(() => [])),
   )
-  for (const list of gathered) {
-    for (const one of list) take(one.skill.name, { text: one.text, module: one.module, by: nameOf(one.module), bound: isKehikkoBound(one.skill) })
-  }
-
-  /* The skills the host keeps for every conversation: this module's own from here, every other's from the origin the host names. */
-  const texts = await Promise.all(
-    (options.everywhere ?? []).map(async (one) => {
-      if (found.has(one.name)) return { one, text: null }
-      if (one.module === ID) return { one, text: skillText(one.name) }
-      if (!HERE_ORIGIN.test(one.origin)) {
-        log(`opencode: skill ${one.name} from ${one.module} left out — ${one.origin} is not on this computer`)
-        return { one, text: null }
-      }
-      const got = await getText(one.origin, skillPath(one.name), options)
-      if (!got || got.status !== 200 || skillTextIssue(got.body, one.name)) {
-        log(`opencode: skill ${one.name} from ${one.module}, kept for every conversation, could not be read at ${one.origin} — left out of this session`)
-        return { one, text: null }
-      }
-      return { one, text: got.body }
-    }),
-  )
-  for (const { one, text } of texts) {
-    if (text !== null) take(one.name, { text, module: one.module, by: one.module === 'kehikko' ? 'Kehikot' : nameOf(one.module), bound: false })
-  }
-
-  const base = configDirOf(options.base)
-  mkdirSync(base, { recursive: true, mode: 0o700 })
-  chmodSync(base, 0o700)
-  const dir = mkdtempSync(join(base, 'session-'))
-  chmodSync(dir, 0o700)
-
-  const skills: Listed[] = []
-  for (const [name, one] of found) {
-    mkdirSync(join(dir, 'skills', name), { recursive: true, mode: 0o700 })
-    writeFileSync(join(dir, 'skills', name, 'SKILL.md'), one.skill.text, { mode: 0o600 })
-    skills.push({ name, description: one.skill.description, implicit: one.skill.implicit, module: one.module, by: one.by, state: 'callable', ...(one.kehikko ? { kehikko: true as const } : {}) })
-  }
-  mkdirSync(join(dir, 'plugins'), { mode: 0o700 })
-  writeFileSync(join(dir, 'plugins', 'kehikot.js'), readFileSync(PLUGIN_FILE), { mode: 0o600 })
-  writeFileSync(join(dir, 'opencode.json'), `${JSON.stringify(configOf(doors, skills, options.settings ?? DEFAULTS, options.readOnly === true), null, 2)}\n`, { mode: 0o600 })
-  writeFileSync(join(dir, '.gitignore'), 'node_modules\npackage.json\npackage-lock.json\nbun.lock\n.gitignore\n', { mode: 0o600 })
-
-  mkdirSync(join(dir, 'kehikot'), { mode: 0o700 })
-  writeFileSync(join(dir, 'kehikot', 'skills.json'), JSON.stringify(skills), { mode: 0o600 })
-  /* The tools the plugin asks the guards about, and the keys of their args it sends (protocol 2.80.0, `GUARDED_TOOLS`). */
-  writeFileSync(join(dir, 'kehikot', 'tools.json'), JSON.stringify(GUARDED_TOOLS), { mode: 0o600 })
-  /* A run for a space: the questions its plugin answers for it ("Permission mode for runs that spaces start"). One that only reads gets none. */
-  if (options.spaceRun && options.readOnly !== true) writeFileSync(join(dir, SPACE_RUN_FILE), JSON.stringify(options.spaceRun), { mode: 0o600 })
-  writeFileSync(join(dir, 'kehikot', 'pid'), String(process.pid), { mode: 0o600 })
-  if (options.token && PLACE_TOKEN.test(options.token)) {
-    writeFileSync(join(dir, 'kehikot', 'token'), options.token, { mode: 0o600 })
-    writeFileSync(join(dir, 'kehikot', 'origin'), served, { mode: 0o600 })
-    writeFileSync(join(dir, 'kehikot', 'registration'), options.registration ?? join(registryDir(), `${ID}.json`), { mode: 0o600 })
-    /* Kehikot's stable address for this module (restarted.ts): asked first by the plugin, so a module that came back on another port is found through the host. */
-    const stable = stableAddress(doors, ID)
-    if (stable) writeFileSync(join(dir, 'kehikot', 'stable'), stable, { mode: 0o600 })
-    if (options.unguarded) writeUnguarded(dir, options.unguarded)
-  }
-  /* Read-only from here on: OpenCode writes nothing into it (see "One folder per session"). */
-  for (const sub of ['skills', 'plugins']) lock(join(dir, sub))
-  chmodSync(dir, 0o500)
-  return { dir, skills }
+  return { gathered, nameOf }
 }
 
 /** A folder and every folder under it made read-only (0500), its files left 0600. */

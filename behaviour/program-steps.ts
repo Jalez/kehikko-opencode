@@ -4,7 +4,7 @@ import { expect } from 'bun:test'
 import { defineSteps } from 'kehikot-agent-kit/behaviour/gherkin'
 
 import { placeKey } from '../place.ts'
-import { assign, disconnect, isDetached, ownOf, readPlaces } from '../record.ts'
+import { assign, disconnect, ignore, isDetached, ownOf, readPlaces } from '../record.ts'
 import type { OpenCodeWorld } from './world.ts'
 import { rows } from '../dev/rows.ts'
 import { PROGRAM, readPs } from '../program.ts'
@@ -173,6 +173,14 @@ function record(project: string) {
 }
 
 export const connectionSteps = defineSteps<OpenCodeWorld>(step => {
+  step('I try to ignore the own conversation in Auth', w => {
+    const id = ownOf(record(w.project), placeKey(auth))
+    if (!id) throw Error('Auth has no conversation')
+    expect(ignore(w.project, id).ok).toBe(false)
+    const places = record(w.project)
+    expect(places.sessions[id]?.ignored).toBeUndefined()
+    expect(ownOf(places, placeKey(auth))).toBe(id)
+  })
   step('I disconnect the own conversation in Auth', w => {
     const id = ownOf(record(w.project), placeKey(auth))
     if (!id) throw Error('Auth has no conversation')

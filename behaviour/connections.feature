@@ -9,3 +9,9 @@ Feature: Disconnect and reconnect a conversation
     When I reconnect the detached session as the own conversation
     And the person opens "Auth"
     Then "Plan the login" is on screen
+
+  Scenario: An assigned conversation cannot be ignored in place of disconnecting it
+    Given the space "Auth" whose own conversation is "Plan the login"
+    When I try to ignore the own conversation in Auth
+    And the person opens "Auth"
+    Then "Plan the login" is on screen
