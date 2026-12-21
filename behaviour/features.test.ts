@@ -7,6 +7,7 @@ import { placesSteps } from 'kehikot-agent-kit/behaviour/places-steps'
 import { agentConformanceFeature, agentConformanceWorld } from 'kehikot-module-protocol/testing'
 
 import { conformanceHooks, conformanceSteps } from './conformance.ts'
+import { connectionSteps, ProgramWorld, programSteps } from './program-steps.ts'
 import { securitySteps } from './security-steps.ts'
 import { SecurityWorld } from './security-world.ts'
 import { OpenCodeWorld } from './world.ts'
@@ -26,10 +27,10 @@ const features = readdirSync(import.meta.dir)
   .sort()
   .map((name) => ({ file: `behaviour/${name}`, text: readFileSync(join(import.meta.dir, name), 'utf8') }))
 
-/* Two worlds, one binding: every sentence of every feature has one definition, of whichever world plays it. */
-type World = OpenCodeWorld | SecurityWorld
-const steps = [...placesSteps<OpenCodeWorld>(), ...securitySteps] as unknown as StepDefinition<World>[]
-runFeatures<World>({ features, steps, world: async () => new OpenCodeWorld(), worlds: { security: async () => new SecurityWorld() }, runner: { describe, test } })
+/* Three worlds, one binding: every sentence of every feature has one definition, of whichever world plays it. */
+type World = OpenCodeWorld | SecurityWorld | ProgramWorld
+const steps = [...placesSteps<OpenCodeWorld>(), ...securitySteps, ...connectionSteps, ...programSteps] as unknown as StepDefinition<World>[]
+runFeatures<World>({ features, steps, world: async () => new OpenCodeWorld(), worlds: { program: async () => new ProgramWorld(), security: async () => new SecurityWorld() }, runner: { describe, test } })
 
 describe('the agent-module conformance', () => {
   conformanceHooks()
