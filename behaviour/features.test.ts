@@ -30,7 +30,9 @@ const features = readdirSync(import.meta.dir)
 /* Three worlds, one binding: every sentence of every feature has one definition, of whichever world plays it. */
 type World = OpenCodeWorld | SecurityWorld | ProgramWorld
 const steps = [...placesSteps<OpenCodeWorld>(), ...securitySteps, ...connectionSteps, ...programSteps] as unknown as StepDefinition<World>[]
-runFeatures<World>({ features, steps, world: async () => new OpenCodeWorld(), worlds: { program: async () => new ProgramWorld(), security: async () => new SecurityWorld() }, runner: { describe, test } })
+const catalogue = readFileSync(join(import.meta.dir, '../docs/use-cases.md'), 'utf8')
+const known = Array.from(catalogue.matchAll(/^## (UC-[A-Z0-9-]+) /gm), match => match[1]!)
+runFeatures<World>({ features, steps, useCases: { known, uncovered: [] }, world: async () => new OpenCodeWorld(), worlds: { program: async () => new ProgramWorld(), security: async () => new SecurityWorld() }, runner: { describe, test } })
 
 describe('the agent-module conformance', () => {
   conformanceHooks()
