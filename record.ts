@@ -1,3 +1,4 @@
+import { attachedIds, assertAvailable, AttachmentConflict } from 'kehikot-agent-kit/record/belong'
 import { type SpaceStep } from './spaces.ts'
 import { currentAt, listedAt } from 'kehikot-agent-kit/record/reads'
 import { restartOf } from 'kehikot-agent-kit/record/restart'
@@ -42,6 +43,8 @@ export function attach(
   now = Date.now(),
 ): Result<Places> {
   return change(projectPath, (places) => {
+    if (isDetached(places, id)) return false
+    assertAvailable(places, placeKey(place), id)
     /* What was opened here last is what opens here next. Viewing a conversation here does not make it the
        place's own: that is a person's say (`assign`). */
     kit.listAt(places, place, id)
@@ -83,6 +86,11 @@ export function follow(projectPath: string | null | undefined, from: string, to:
     return isDetached(read.value, from) ? stayDetached(projectPath, from, to) : read
   }
   return change(projectPath, (places) => {
+    if (isDetached(places, from) || isDetached(places, to)) return false
+    const source = homeOf(places, from)
+    const target = homeOf(places, to)
+    if (target && source !== target) throw new AttachmentConflict()
+    if (source) assertAvailable(places, source, from)
     let moved = false
     for (const entry of Object.values(places.places)) {
       if (!entry.sessions.includes(from)) continue
@@ -199,13 +207,12 @@ export function placeAt(places: Places | null | undefined, key: string): (Omit<P
 }
 
 /**
- * A place's own conversation: the one it says, or — in a file from before `own` — its last open. Never a task that
+ * Only an unambiguous attachment can own a space. Never a task that
  * was started with no place and is only listed here (no `home` written, Jalez/kehikko#827).
  */
 export function ownOf(places: Places, key: string): string | null {
-  const entry = Object.hasOwn(places.places, key) ? places.places[key] : undefined
-  if (entry?.own) return entry.own
-  return entry?.current && !isPlaceless(places, entry.current) ? entry.current : null
+  const attached = attachedIds(places, key)
+  return attached.length === 1 ? attached[0]! : null
 }
 
 /**

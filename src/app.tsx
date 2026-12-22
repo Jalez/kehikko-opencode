@@ -1,3 +1,4 @@
+import { confirmReplacement } from 'kehikot-agent-kit/page/open-step'
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
 import { NOT_COVERED, type Covered, type FindCount } from 'kehikot-module-protocol/client'
 import { LAND_WITHIN_MS, showIsNews, tileItemOf, type ActivityItem, type BoxSize, type FooterItemInput, type HeaderItemInput, type SharedShow } from 'kehikot-module-protocol'
@@ -761,7 +762,8 @@ export function Sessions({
       }
       if (item === MAKE_OWN) {
         if (!session || !on || !at || !api.assign) return 'There is no conversation of this kehikko’s on screen to make its own.'
-        void api.assign(at.projectPath, at.key, session, true, at.kehikkoName).finally(() => setAgain((n) => n + 1))
+        if (!confirmReplacement(here?.attached ?? [], session)) return true
+        void api.assign(at.projectPath, at.key, session, true, at.kehikkoName, here?.attached).catch((error) => window.alert(String(error))).finally(() => setAgain((n) => n + 1))
         return true
       }
       return 'That is not something here.'
@@ -798,7 +800,21 @@ export function Sessions({
       )}
       {unconnected && !(drawsFooter && hostCopies) && <NoConversationBar started={startedHere} />}
       {/* The place's other conversations, besides the one it opens: each with a Delete that asks once (the agent kit's). */}
-      {at && here && others.length > 0 && (
+      {at && here?.attached && here.attached.length > 1 && api.assign && (
+        <div role="group" aria-label="Choose the attached conversation" className="flex flex-col gap-2 overflow-auto p-3">
+          Several conversations are attached. Choose one to keep. All histories will remain available.
+          {here.attached.map((session) => (
+            <button type="button" className="border p-2 text-left" key={session} onClick={() => {
+              if (!confirmReplacement(here.attached!, session)) return
+              void api.assign!(at.projectPath, at.key, session, true, at.kehikkoName, here.attached)
+                .catch((error) => window.alert(String(error))).finally(() => setAgain((n) => n + 1))
+            }}>
+              {here.sessions.find((one) => one.id === session)?.label} {session}
+            </button>
+          ))}
+        </div>
+      )}
+      {at && here && (here.attached?.length ?? 0) <= 1 && others.length > 0 && (
         <OthersHere
           others={others}
           Button={Button}

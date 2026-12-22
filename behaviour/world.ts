@@ -1,3 +1,4 @@
+import { change } from '../recordStorage.ts'
 import { Database } from 'bun:sqlite'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -118,7 +119,9 @@ export class OpenCodeWorld implements PlacesWorld {
   }
 
   async rootStartsRun(space: string, title: string): Promise<void> {
-    this.must(born(this.project, this.place(space), this.conversation(title), null, { label: title, title, task: true }))
+    const id = this.conversation(title)
+    if (born(this.project, this.place(space), id, null, { label: title, title, task: true }).ok) throw new Error('Second attachment accepted')
+    this.legacy(space, title, true)
   }
 
   async connectsHere(space: string, title: string): Promise<void> {
@@ -135,8 +138,33 @@ export class OpenCodeWorld implements PlacesWorld {
       told: (path, assigned) => this.runs.told(path, assigned),
     }
     const said = await here(id, '', needs)
-    if (!(this.listedNow(space).includes(id))) throw new Error(`/kehikot-here did not connect it: ${said}`)
+    if (this.listedNow(space).includes(id) || !said.includes('attached conversation')) throw new Error(`Unexpected connection result: ${said}`)
+    this.legacy(space, title, false)
     this.running.splice(this.running.findIndex((one) => one.session === id), 1)
+  }
+
+  // Simulate records left by releases which allowed two conversations.
+  private legacy(space: string, title: string, task: boolean): void {
+    this.must(change(this.project, (places) => {
+      const key = this.key(space)
+      const id = this.id(title)
+      places.places[key]!.sessions.push(id)
+      places.sessions[id] = { added: new Date().toISOString(), lastActive: null, label: title, home: key, ...(task ? { task: true as const } : {}) }
+    }))
+  }
+
+  async choose(space: string, title: string): Promise<void> {
+    const replace = (await this.listing(space)).attached
+    if (replace?.length !== 2) throw new Error('Expected both full ids')
+    const assign = async (session: string) => {
+      const result = await answer('POST', '/api/assign', new URLSearchParams(), { projectPath: this.project, key: this.key(space), session, own: true, replace }, TICKET)
+      return (result.body as { ok: boolean }).ok
+    }
+    const id = this.id(title)
+    const other = replace.find((one) => one !== id)!
+    if (!await assign(id) || await assign(other)) throw new Error('The confirmed selection must only succeed once')
+    const read = readPlaces(this.project)
+    if (!read.ok || !read.value.sessions[other]?.detached || read.value.sessions[other]?.home) throw new Error('Old owner still attached')
   }
 
   private listedNow(space: string): string[] {
@@ -190,7 +218,9 @@ export class OpenCodeWorld implements PlacesWorld {
   }
 
   async opens(space: string): Promise<string> {
-    const step = decide(await this.listing(space))
+    const listing = await this.listing(space)
+    const step = decide(listing)
+    if (listing.attached && listing.attached.length > 1 && step.do === 'open' && !step.session) return 'Choose a conversation'
     if (step.do !== 'open') throw new Error(`the place would ${step.do} the program, not open a conversation`)
     return this.title(step.session)
   }

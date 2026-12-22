@@ -1,3 +1,4 @@
+import { AttachmentConflict } from 'kehikot-agent-kit/record/belong'
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import { kehikotDir, moduleDir, moduleFile, within } from 'kehikot-module-protocol'
@@ -106,7 +107,13 @@ export function change(projectPath: string | null | undefined, edit: (places: Pl
   if (!read.ok) return read
   /* An edit that answers false found nothing to do, and nothing is written — unless runs that ended done leave
      their places now (the agent kit's `sweepRuns`: a run is never a place's own or last open, and goes once done). */
-  const declined = edit(read.value) === false
+  let declined: boolean
+  try {
+    declined = edit(read.value) === false
+  } catch (error) {
+    if (error instanceof AttachmentConflict) return { ok: false, error: error.message }
+    throw error
+  }
   const swept = sweepRuns(read.value)
   if (declined && !swept) return read
   held.write(file.value, `${JSON.stringify(writtenPlaces(read.value), null, 2)}\n`)

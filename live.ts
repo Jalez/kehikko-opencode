@@ -1,3 +1,4 @@
+import { attachedIds, SessionStarts, AttachmentConflict } from 'kehikot-agent-kit/record/belong'
 import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { open as openFile, stat } from 'node:fs/promises'
@@ -1159,6 +1160,7 @@ export class Runs {
   private readonly now: () => number
   private readonly log: (line: string) => void
   /** Opens in flight, by id, so two viewers arriving together get one run and not two. */
+  private readonly launches = new SessionStarts<Run | Refusal>()
   private readonly starting = new Map<string, Promise<Run | Refusal>>()
   /** Pages following along (see `subscribe`). */
   private readonly followers = new Set<Follower>()
@@ -2045,6 +2047,13 @@ export class Runs {
     const root = projectRoot(asked.projectPath)
     if (!root.ok) return { code: CLOSED.refused, why: root.error }
     const projectPath = root.value
+    if (!asked.session) {
+      const read = readPlaces(projectPath)
+      if (!read.ok) return { code: CLOSED.refused, why: read.error }
+      const attached = attachedIds(read.value, placeKey(asked.place))
+      if (attached.length > 1) return { code: CLOSED.refused, why: new AttachmentConflict().message }
+      if (attached.length) asked = { ...asked, session: attached[0]! }
+    }
     this.know(projectPath)
 
     /* A sub-agent's conversation recorded as the place's (the kit's rule, the same in every agent module): never
@@ -2072,7 +2081,8 @@ export class Runs {
     const started = inFlight ?? this.start(projectPath, id, asked)
     if (!inFlight) {
       this.starting.set(id, started)
-      void started.finally(() => this.starting.delete(id))
+      const release = () => this.starting.delete(id)
+      void started.then(release, release)
     }
     const run = await started
     if ('code' in run) {
@@ -2355,6 +2365,27 @@ export class Runs {
   }
 
   private async start(projectPath: string, id: string, asked: Extract<Opening, { what: 'session' }>): Promise<Run | Refusal> {
+    const launch = () => this.launchSession(projectPath, id, asked)
+    if (asked.placeless) return launch()
+    const key = placeKey(asked.place)
+    const task = Boolean(asked.task)
+    const refused = () => ({ code: CLOSED.refused, why: new AttachmentConflict().message })
+    return this.launches.start(projectPath, key, asked.session, task, async () => {
+      const read = readPlaces(projectPath)
+      if (!read.ok) return { code: CLOSED.refused, why: read.error }
+      const ids = attachedIds(read.value, key)
+      if (!asked.session && ids.length) return refused()
+      if (asked.session && ids.length && !ids.includes(asked.session) && !isDetached(read.value, asked.session)) return refused()
+      for (const run of this.runs.values()) {
+        if (run.ended || run.what !== 'session' || run.projectPath !== projectPath || run.key !== key || run.placeless) continue
+        if (!run.settled) return task || asked.session ? refused() : run
+        if (asked.session === run.settled) return run
+      }
+      return launch()
+    }, refused)
+  }
+
+  private async launchSession(projectPath: string, id: string, asked: Extract<Opening, { what: 'session' }>): Promise<Run | Refusal> {
     const found = this.program.find()
     if (!found.file) return { code: CLOSED.missing, why: `${this.program.name} is not installed.` }
     /* The look at what a restart cut off goes first: it may be this very conversation. */
@@ -3136,7 +3167,16 @@ export class Runs {
   activity(project: string | null = null): ActivityRow[] {
     /* The sessions, and nothing about conversations that belong to no kehikko: that is said on the
        page of the kehikko that has none, not in the Inbox. A host closes an item absent from the list. */
-    return activityRows(this.runs.values(), project, this.unviewed.values(), [...this.extras.values()].flat().concat([...this.toldAdopted.values()]))
+    const rows = activityRows(this.runs.values(), project, this.unviewed.values(), [...this.extras.values()].flat().concat([...this.toldAdopted.values()]))
+    // A disconnected process can still be working. Its activity belongs to
+    // the conversation alone, even when a viewer still holds its old place.
+    const records = new Map<string, ReturnType<typeof readPlaces>>()
+    return rows.map((row) => {
+      if (!row.project || !row.place) return row
+      const read = records.get(row.project) ?? readPlaces(row.project)
+      records.set(row.project, read)
+      return read.ok && isDetached(read.value, row.session ?? row.id) ? { ...row, place: undefined } : row
+    })
       .filter((row) => !this.outlived(row))
       .slice(0, ACTIVITY_ITEMS)
   }

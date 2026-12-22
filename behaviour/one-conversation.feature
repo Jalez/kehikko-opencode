@@ -4,18 +4,18 @@ Feature: One conversation per space
   Runs Root starts in a space leave it by themselves once they end done.
   Any other conversation the space holds is said in the Inbox, and has a Delete that asks once.
 
-  Scenario: A space opens its own conversation, not the run Root started there
+  Scenario: A legacy run beside another conversation requires a choice
     Given the space "Auth" whose own conversation is "Plan the login"
     And Root started a run "Fix the tests" in "Auth"
     When the person opens "Auth"
-    Then "Plan the login" is on screen
+    Then "Choose a conversation" is on screen
 
-  Scenario: A space opens its own conversation, whatever an older release left as its last open
+  Scenario: A legacy last open cannot decide ownership
     Given the space "Auth" whose own conversation is "Plan the login"
     And "Draft the docs" was connected to "Auth" from elsewhere
     And an older release left "Draft the docs" as the last open in "Auth"
     When the person opens "Auth"
-    Then "Plan the login" is on screen
+    Then "Choose a conversation" is on screen
 
   Scenario: A run that ends done leaves the space by itself, and is not said in the Inbox
     Given the space "Auth" whose own conversation is "Plan the login"
@@ -56,3 +56,12 @@ Feature: One conversation per space
     When the person presses Delete beside "Draft the docs" in "Auth"
     Then Delete is refused: "is working"
     And "Auth" lists "Plan the login" and "Draft the docs"
+
+  Scenario: Choosing one legacy chat preserves histories and rejects a stale choice
+    Given the space "Auth" whose own conversation is "Plan the login"
+    And "Draft the docs" was connected to "Auth" from elsewhere
+    When the person keeps "Draft the docs" in "Auth"
+    Then "Auth" lists only "Draft the docs"
+    And the program still has "Plan the login"
+    When the person opens "Auth"
+    Then "Draft the docs" is on screen
