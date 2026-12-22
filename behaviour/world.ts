@@ -153,6 +153,15 @@ export class OpenCodeWorld implements PlacesWorld {
     }))
   }
 
+  async staleDetach(space: string): Promise<void> {
+    const id = this.listedNow(space)[0]!
+    this.must(assign(this.project, this.place('Elsewhere'), id, { own: true }))
+    const result = await answer('POST', '/api/detach', new URLSearchParams(), { projectPath: this.project, key: this.key(space), session: id }, TICKET)
+    if ((result.body as { ok: boolean }).ok) throw new Error('Historical listing disconnected the current owner')
+    const read = readPlaces(this.project)
+    if (!read.ok || homeOf(read.value, id) !== this.key('Elsewhere') || !placeEntryFor(read.value, id)) throw new Error('Lost current attachment')
+  }
+
   async scopedReplacement(space: string): Promise<void> {
     const historical = this.conversation('Legacy')
     const key = this.key(space)

@@ -315,12 +315,15 @@ export function tokenFor(projectPath: string | null | undefined, id: string, fre
  */
 export function detach(projectPath: string | null | undefined, key: string, id: string): Result<Places> {
   if (!readPlaceKey(key)) return { ok: false, error: 'That is not a place this module wrote.' }
-  return disconnect(projectPath, id)
+  return disconnect(projectPath, id, Date.now(), key)
 }
 
 /** What `detach` does, for a conversation whatever place it is on: off every list, no home, `detached`. */
-export function disconnect(projectPath: string | null | undefined, id: string, now = Date.now()): Result<Places> {
+export function disconnect(projectPath: string | null | undefined, id: string, now = Date.now(), expectedHome?: string): Result<Places> {
   return change(projectPath, (places) => {
+    if (expectedHome !== undefined && (homeOf(places, id) !== expectedHome || !attachedIds(places, expectedHome).includes(id))) {
+      throw new AttachmentConflict()
+    }
     for (const entry of Object.values(places.places)) {
       entry.sessions = entry.sessions.filter((one) => one !== id)
       if (entry.current === id) delete entry.current

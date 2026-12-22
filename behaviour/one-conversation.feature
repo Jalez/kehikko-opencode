@@ -75,3 +75,8 @@ Feature: One conversation per space
     Given the space "Auth" whose own conversation is "Plan the login"
     When the person replaces the owner of "Auth" beside a multi-space history
     Then the program still has "Legacy"
+
+  Scenario: Disconnect from a historical listing cannot detach a chat in another space
+    Given the space "Auth" whose own conversation is "Plan the login"
+    When an old window tries to disconnect the moved chat from "Auth"
+    Then "Elsewhere" lists only "Plan the login"
