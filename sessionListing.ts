@@ -1,3 +1,4 @@
+import { attachedIds } from 'kehikot-agent-kit/record/belong'
 import { inRecordedFolders } from './runFolder.ts'
 import { elsewhereOf, sameProject, theRuns, type Elsewhere, type Run, type Runs } from './live.ts'
 import { readPlaceKey, spaceKeyOf } from './place.ts'
@@ -99,6 +100,7 @@ export interface Listing {
   /** The one last open here, which opens directly. Null, or absent, when the place has none. */
   current?: string | null
   /** This place's OWN conversation: the one its frame names as its own. Null when it has none. */
+  attached?: string[]
   own?: string | null
   /** Where each listed conversation belongs, by id, when it belongs to another place: that place in a few words. */
   homes?: Record<string, string>
@@ -222,7 +224,7 @@ async function listingData(projectPath: string, key: string, runs: Runs, program
 
   const found = program.find()
   const able = found.file ? await program.supports(found.file) : { ok: true, missing: null, tells: false, lists: false }
-  const live = runs.sessions()
+  const live = runs.sessions().filter(run => !run.switchedTo)
   /* A session started before this project's folder was renamed is still this project's: it is
      followed to the new folder (`claim`), never matched by the path string alone. */
   for (const run of live) runs.claim(run, root.value, projectId)
@@ -342,6 +344,7 @@ async function renderListing(data: ListingData): Promise<Listing> {
       const entry = Object.hasOwn(read.value.places, key) ? read.value.places[key] : undefined
       return entry?.current && here.includes(entry.current) ? entry.current : null
     })(),
+    attached: attachedIds(read.value, key),
     own: (() => {
       const own = ownOf(read.value, key)
       return own && here.includes(own) ? own : null

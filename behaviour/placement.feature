@@ -42,6 +42,6 @@ Feature: A conversation is placed only by the person or by Kehikot
     And "Draft the docs" is filed under no space
 
   Scenario: A conversation cannot send a message as another by giving its key
-    Given "Plan the login" and "Draft the docs", two conversations the module launched in "Auth"
+    Given "Plan the login" and "Draft the docs", two conversations the module launched in "Auth" and "Docs"
     When "Plan the login" sends a message giving the key of "Draft the docs"
     Then the message is sent as "Plan the login"

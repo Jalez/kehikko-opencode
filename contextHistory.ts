@@ -57,6 +57,8 @@ export interface Started {
 }
 
 export interface ContextNeeds {
+  /** A pending hook loses authority when its terminal switches chats. */
+  current?(): boolean
   program: Pick<Program, 'isId' | 'settled'>
   /** Where the conversation behind a token was started: from the runs, what was issued, or its kept folder. Null for a token this module did not give out. */
   startedOf(token: string): Started | null
