@@ -9,10 +9,10 @@ import { agentMessageSchema, typedMessages } from 'kehikot-module-protocol'
 import { Runs, headless, rememberPlaced } from '../live.ts'
 import { ID } from '../manifest.ts'
 import { PROGRAM } from '../program.ts'
-import { born, flushRecord, readPlaces } from '../record.ts'
+import { born, flushRecord, markSession, readPlaces } from '../record.ts'
 import type { OpenCodeWorld } from './world.ts'
 
-async function questions(w: OpenCodeWorld) {
+async function questions(w: OpenCodeWorld, legacy = false) {
   const session = w.conversation('Decision')
   const place = { epic: 'auth', parts: [], kehikko: { key: 'k1a2b3c4' } }
   const project = w.project
@@ -35,7 +35,14 @@ async function questions(w: OpenCodeWorld) {
     signal('Stop')
     return live.decision!.id
   }
-  const first = ask()
+  if (legacy) {
+    expect(markSession(project, session, entry => {
+      entry.decision = { at: time, text: 'Proceed?', choices: ['Yes', 'No'] }
+      return true
+    }).ok).toBe(true)
+    flushRecord()
+  }
+  const first = legacy ? `legacy-${time}` : ask()
   const second = ask()
   const pending = async () => (await runs.inboxOf(project)).filter(row => row.event === 'needs-decision')
   const item = (id: string) => `${session}:decision:${id}`
@@ -94,7 +101,10 @@ async function questions(w: OpenCodeWorld) {
       runs.know(project)
     },
     async restored() {
-      runs.received(token, [message])
+      runs.received(token, [{ ...message, body: 'Stale' }])
+      await chat(`reply ${first.startsWith('legacy-') ? first : first.slice(0, 8)} Stale`)
+      expect(history()[0]?.closed?.kind).toBe('answered')
+      expect(history()[0]?.closed).toMatchObject({ answer: 'Yes' })
       expect((await pending()).map(row => row.id)).toEqual([item(second)])
       expect((await pending())[0]?.question?.choices).toEqual(['Yes', 'No'])
     },
@@ -142,6 +152,9 @@ async function questions(w: OpenCodeWorld) {
       expect(history().map(one => one.closed?.kind)).toEqual(['answered', 'answered'])
     },
     async retire() {
+      await chat(`supersede ${await code(second)} ${await code(first)}`)
+      await chat(`reply ${await code(first)}`)
+      expect(await pending()).toHaveLength(2)
       await chat(`supersede ${await code(first)} ${await code(second)}`)
       await chat(`cancel ${await code(second)}`)
     },
@@ -153,6 +166,7 @@ async function questions(w: OpenCodeWorld) {
 
 export const decisionSteps = defineSteps<OpenCodeWorld>(step => {
   const cases = new WeakMap<OpenCodeWorld, Awaited<ReturnType<typeof questions>>>()
+  step('a legacy question with choices is followed by an identical question', async w => { cases.set(w, await questions(w, true)) })
   step('OpenCode has asked the same question twice', async w => { cases.set(w, await questions(w)) })
   step('I answer a third question by choosing a saved Inbox option after restart', w => cases.get(w)!.adopted())
   step('I start another task and a report wakes the session', w => cases.get(w)!.unrelated())

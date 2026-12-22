@@ -575,13 +575,7 @@ export interface Run {
   prepare?: true
   /** A task started with no place (Jalez/kehikko#827): recorded as listed where it opened, with no home and not as its own. */
   placeless?: true
-  /**
-   * The decision its agent asked the person for (`needs-decision`) and they have not answered: an
-   * Inbox item of its own, kept through the turns that follow — a module's report or another session's
-   * note typed in wakes it and it ends some other way. It goes when the person answers (sends what they typed in
-   * the session, or a reply from the Inbox), when the agent asks a newer one, or when they dismiss it. Kept
-   * in the record too (`keepDecision`), where it outlives this run.
-   */
+  /** Most recently asked question. The record owns pending and closed questions once settled. */
   decision: (TurnEnd & { at: number; id: string }) | null
   unfiled?: NonNullable<Run['decision']>[]
   /**
@@ -2877,7 +2871,7 @@ export class Runs {
     return decisionReply(words, this.decisionStands(run.projectPath, id, question), this.answerWay(token, run.projectPath, id))
   }
 
-  /** Where a conversation's question, kept at `at`, stands with the person. */
+  /** Whether the Inbox can show this particular question. */
   private decisionStands(projectPath: string, id: string, question: string): Standing {
     if (!this.activity(projectPath).some((row) => row.id === decisionItem(id, question))) return 'nowhere'
     return this.shownIn(projectPath) ? 'now' : 'kept'

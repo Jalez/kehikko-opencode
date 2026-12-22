@@ -76,3 +76,4 @@ Run `bun test` as in module CI. Each scenario below names a journey in its linke
 - Two identical questions survive an unrelated task and a wake
 - Only the person can retire an earlier question
 - A question sent through the agent door keeps its choices
+- A legacy question keeps its choices and identity

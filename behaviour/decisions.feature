@@ -22,3 +22,10 @@ Feature: Keep each decision until the person addresses it
     Given OpenCode has asked the same question twice
     When I answer a third question by choosing a saved Inbox option after restart
     Then both questions still need me
+
+  @UC-OPENCODE-13
+  Scenario: A legacy question keeps its choices and identity
+    Given a legacy question with choices is followed by an identical question
+    Then both questions still need me
+    When I answer the first question from the Inbox
+    Then only the second question needs me after restart
