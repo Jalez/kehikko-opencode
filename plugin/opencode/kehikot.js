@@ -10,10 +10,8 @@
 //   - It says what the session is doing, one word at a time, to the module's own server on this
 //     computer (POST /api/state): working, waiting for an answer on screen, finished, a subagent
 //     started or finished, the tokens of the last answer. It hears OpenCode's own bus (`event`)
-//     and two hooks (`chat.message`, `tool.execute.after`). The prompt, the answer, a tool's input
-//     or output are never read, carried or sent — but a subagent's title (the task tool's
-//     description), for "Research complete", and, for its guard (below), a shell command or the file
-//     an edit writes (only the args `../kehikot/tools.json` names).
+//     and two hooks (`chat.message`, `tool.execute.after`). Only explicit decision commands
+//     go to /api/context. Other exceptions are subagent titles and guarded tool arguments.
 //   - At each prompt of a top-level session it asks the module what the session is to be told —
 //     its place and the modules on its kehikko, the protocol's `sessionNotes`, in full at the first
 //     prompt and after a compaction, only what changed after that (POST /api/context) — and adds
@@ -250,11 +248,13 @@ export const KehikotPlugin = async (input, options = {}) => {
   }
 
   /** Ask the module what the session is to be told; the words, or null. */
-  const context = async (event, session) => {
+  const context = async (event, session, prompt) => {
     if (!token) return null
     for (const at of origins()) {
       try {
-        const response = await send(`${at}/api/context?${new URLSearchParams({ event, session })}`, { method: 'POST', headers: { 'x-module-ticket': token, ...launch }, signal: AbortSignal.timeout(4000) })
+        const response = await send(`${at}/api/context?${new URLSearchParams({ event, session })}`, {
+          method: 'POST', headers: { 'x-module-ticket': token, ...launch, ...(prompt ? { 'content-type': 'application/json' } : {}) },
+          ...(prompt ? { body: JSON.stringify({ prompt }) } : {}), signal: AbortSignal.timeout(4000) })
         if (!response.ok) continue
         const said = await response.json().catch(() => null)
         const text = said?.hookSpecificOutput?.additionalContext
@@ -533,7 +533,11 @@ export const KehikotPlugin = async (input, options = {}) => {
         if (full) texts.push(full)
       }
       await say(id, 'UserPromptSubmit')
-      const changed = await context('UserPromptSubmit', id)
+      // Never pass ordinary prompts, synthetic context or fragments of a multipart message.
+      const part = output?.parts?.length === 1 ? output.parts[0] : null
+      const text = part?.type === 'text' && !part.synthetic && !part.ignored ? part.text?.trim() : ''
+      const command = /^(?:reply|cancel|supersede) (?:[a-f0-9]{8}|[a-f0-9-]{36}|legacy-\d+)(?: |$)/.test(text) ? text : undefined
+      const changed = await context('UserPromptSubmit', id, command)
       if (changed) texts.push(changed)
       if (texts.length) addPart(id, output, texts.join('\n\n'))
     },

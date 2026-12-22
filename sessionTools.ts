@@ -76,11 +76,10 @@ async function tellFinished(args: Record<string, unknown>, urlToken: string | nu
   /* The door's token, else the conversation's key given as `placeToken` (protocol 2.99.0): an adopted conversation's door carries none. */
   const token = callToken(urlToken, args)
   const runs = theRuns()
-  /* Protocol 2.120.0: choices are no longer offered; ones from a tool list cached before are ignored, and said so below. */
-  const { kind, label } = read.told
-  const here = token ? (runs.tellFinished(token, kind, label) ?? runs.tellAdopted(token, kind, label)) : null
+  const { kind, label, choices } = read.told
+  const here = token ? (runs.tellFinished(token, kind, label, choices) ?? runs.tellAdopted(token, kind, label, choices)) : null
   const place = token && here === null ? await hostPlace(token) : null
-  const said = here ?? (token && place ? runs.tellVouched(token, kind, label, place) : null)
+  const said = here ?? (token && place ? runs.tellVouched(token, kind, label, place, choices) : null)
   if (said === null) {
     const other = place?.address !== undefined && place.address.module !== ID
     runs.toldNothing(token, !place ? 'no' : other ? 'another module’s' : 'this module’s')
@@ -92,7 +91,7 @@ async function tellFinished(args: Record<string, unknown>, urlToken: string | nu
           : 'Kehikot’s OpenCode module could not find this conversation’s record. Nothing was told; say how the work ended in your reply.',
     )
   }
-  return read.told.choicesIgnored ? `${said} Choices are no longer shown; the person answers in their own words.` : said
+  return said
 }
 
 /** A place an agent named, or the sentence saying why it is not one. */
@@ -241,7 +240,7 @@ export async function mcp(rpc: Rpc, token: string | null = null): Promise<Reply>
     try {
       const name = String(rpc.params?.name ?? '')
       /* send_message and read_messages: a thin adapter over the host's messages (protocol 2.41.0). */
-      const messaged = await answerMessageTool(name, rpc.params?.arguments ?? {}, { module: ID, token, act, adopt: ADOPT })
+      const messaged = await answerMessageTool(name, rpc.params?.arguments ?? {}, { module: ID, token, act, adopt: ADOPT, onRead: (key, data) => theRuns().received(key, data.messages) })
       if (messaged) return text(messaged.text, messaged.isError)
       if (name === 'tell_finished') return text(await tellFinished(rpc.params?.arguments ?? {}, token))
       return text(await call(name, rpc.params?.arguments ?? {}))

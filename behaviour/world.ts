@@ -78,7 +78,7 @@ export class OpenCodeWorld implements PlacesWorld {
   }
 
   /** A new conversation's id, with its record in OpenCode's database: it has been spoken to. */
-  private conversation(title: string): string {
+  conversation(title: string): string {
     this.n += 1
     const id = `ses_${this.tag}${String(this.n).padStart(4, '0')}`
     this.ids.set(title, id)

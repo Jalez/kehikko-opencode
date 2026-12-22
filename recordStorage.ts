@@ -92,6 +92,7 @@ const RECORD_FILES: TextFiles = {
  */
 const held = new HeldWrites(RECORD_FILES, (file, error) => console.error(`%s: %s could not be written: %s`, ID, file, error instanceof Error ? error.message : String(error)))
 process.on('exit', () => held.flush())
+export function flushRecord(): void { held.flush() }
 
 /** The record read once per event and parsed once per version, shared frozen (the agent kit's `record/reads`). */
 const reads = new RecordReads<Places>((text) => tidy(JSON.parse(text)))
