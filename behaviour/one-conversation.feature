@@ -80,3 +80,8 @@ Feature: One conversation per space
     Given the space "Auth" whose own conversation is "Plan the login"
     When an old window tries to disconnect the moved chat from "Auth"
     Then "Elsewhere" lists only "Plan the login"
+
+  Scenario: A failed record write prevents a launch and a failed launch leaves the space free
+    Given the space "Auth" whose own conversation is "Plan the login"
+    When two windows retry "Docs" after a storage failure and a failed launch
+    Then "Auth" lists only "Plan the login"

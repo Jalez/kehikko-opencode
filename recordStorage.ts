@@ -101,7 +101,7 @@ const reads = new RecordReads<Places>((text) => tidy(JSON.parse(text)))
  * Read, change, write — with no `await` anywhere between, on purpose (see the
  * essay above). What is written is held until the event is over (`held`).
  */
-export function change(projectPath: string | null | undefined, edit: (places: Places) => void | boolean): Result<Places> {
+export function change(projectPath: string | null | undefined, edit: (places: Places) => void | boolean, durable = false): Result<Places> {
   const file = fileFor(projectPath, true)
   if (!file.ok) return file
   const read = load(file.value, true)
@@ -117,7 +117,16 @@ export function change(projectPath: string | null | undefined, edit: (places: Pl
   }
   const swept = sweepRuns(read.value)
   if (declined && !swept) return read
-  held.write(file.value, `${JSON.stringify(writtenPlaces(read.value), null, 2)}\n`)
+  const text = `${JSON.stringify(writtenPlaces(read.value), null, 2)}\n`
+  try {
+    if (durable) {
+      held.flush()
+      writeWhenChanged(RECORD_FILES, file.value, text)
+    } else held.write(file.value, text)
+  } catch {
+    reads.changed()
+    return { ok: false, error: 'Could not save the attachment. Check the project folder and retry.' }
+  }
   /* What this event read before the change is not what the record holds now. */
   reads.changed()
   return read
