@@ -224,7 +224,7 @@ async function listingData(projectPath: string, key: string, runs: Runs, program
 
   const found = program.find()
   const able = found.file ? await program.supports(found.file) : { ok: true, missing: null, tells: false, lists: false }
-  const live = runs.sessions()
+  const live = runs.sessions().filter(run => !run.switchedTo)
   /* A session started before this project's folder was renamed is still this project's: it is
      followed to the new folder (`claim`), never matched by the path string alone. */
   for (const run of live) runs.claim(run, root.value, projectId)

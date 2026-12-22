@@ -234,6 +234,11 @@ export async function mcp(rpc: Rpc, token: string | null = null): Promise<Reply>
   if (typeof rpc.method === 'string' && rpc.method.startsWith('notifications/')) return { status: 202, body: null }
   /* The message tools (protocol 2.41.0) only for a session the host keeps messages for. */
   /* (2.43.0) What a message is to this session — text to read, or a request it may act on — is the person's setting for its project. */
+  const key = callToken(token, rpc.params?.arguments ?? {})
+  if (key && theRuns().switchedToken(key)) {
+    if (rpc.method === 'tools/list') return reply({ tools: [] })
+    return text('This terminal switched conversations. Return to the original conversation to use its tools.', true)
+  }
   const act = token ? theRuns().actsOnMessages(token) : false
   if (rpc.method === 'tools/list') return reply({ tools: [...tools(), ...(await messageToolsFor(token, { module: ID, act }))] })
   if (rpc.method === 'tools/call') {

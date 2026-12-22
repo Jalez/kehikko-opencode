@@ -85,3 +85,23 @@ Feature: One conversation per space
     Given the space "Auth" whose own conversation is "Plan the login"
     When two windows retry "Docs" after a storage failure and a failed launch
     Then "Auth" lists only "Plan the login"
+
+  Scenario: A real session id handoff is durable before another event can read the record
+    Given the space "Auth" whose own conversation is "Original"
+    When the program carries "Original" on as "Continued" in "Auth"
+    Then "Auth" lists only "Continued"
+    And the program still has "Original"
+
+  Scenario: A real session id handoff cannot take a conversation from another space
+    Given the space "Auth" whose own conversation is "Original"
+    And the space "Docs" whose own conversation is "Existing"
+    When the program tries to carry "Original" on as "Existing" across spaces
+    Then "Auth" lists only "Original"
+    And "Docs" lists only "Existing"
+
+  Scenario: A terminal switch to another space cannot carry the original token
+    Given the space "Auth" whose own conversation is "Original"
+    And the space "Docs" whose own conversation is "Existing"
+    When the terminal switches from "Original" to "Existing" without a handoff
+    Then "Auth" lists only "Original"
+    And "Docs" lists only "Existing"

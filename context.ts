@@ -40,7 +40,7 @@ export async function autoFile(projectPath: string, place: NamedPlace, said: str
   if (!read.ok || leftAlone(read.value, said)) return false
   /* What it settles as: a sub-agent's thread (a hook run inside it) is the conversation that spawned it. */
   const session = await needs.program.settled(projectPath, said, 0)
-  if (!session) return false
+  if (!session || needs.current?.() === false) return false
   /* A sub-agent's thread whose conversation is filed already, or kept out: nothing is left to file, nor to wait for. */
   if (session !== said && leftAlone(read.value, session)) return true
   /* One token, one conversation: a conversation cleared into a new one in the same process is filed without it. */
@@ -78,7 +78,7 @@ const ownOfKey = (places: Places, key: string): string | null => (Object.hasOwn(
 
 /** File it now, or a moment later while OpenCode writes its record of the prompt just sent. */
 async function fileSoon(projectPath: string, place: NamedPlace, session: string, token: string, needs: ContextNeeds, left = FILE_TRIES, placeless = false): Promise<void> {
-  if (await autoFile(projectPath, place, session, token, needs, placeless)) return
+  if (needs.current?.() === false || await autoFile(projectPath, place, session, token, needs, placeless)) return
   const read = readPlaces(projectPath)
   const entry = read.ok && Object.hasOwn(read.value.sessions, session) ? read.value.sessions[session] : undefined
   if (left <= 1 || !needs.later || (read.ok && homeOf(read.value, session)) || entry?.ignored || entry?.detached) return
@@ -108,6 +108,7 @@ export async function context(asked: { event: string; session: string; token: st
 
   const { place, key, kehikko, answer, hostDoor } = await contextAt(projectPath, session, started, token, needs)
 
+  if (needs.current?.() === false) return null
   /* The words are the protocol's, the same for every agent module; this module only delivers them. */
   const file = needs.toldFile(token)
   const told = readTold(file)
@@ -163,6 +164,7 @@ export async function context(asked: { event: string; session: string; token: st
   }
   const at = Date.now()
   const said: Said = notes.kind === 'start' || !told?.said ? { start: { at, text }, changes: [] } : { start: told.said.start, changes: [...told.said.changes, { at, text }].slice(-SAID_CHANGES) }
+  if (needs.current?.() === false) return null
   writeTold(file, { ...notes.told, said })
   return { hookSpecificOutput: { hookEventName: event, additionalContext: note ? `${text}\n\n${note}` : text } }
 }

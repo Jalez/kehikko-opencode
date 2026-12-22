@@ -1,3 +1,6 @@
+import { agentMessageSchema, placedGuardsSchema } from 'kehikot-module-protocol'
+import { ID } from '../ids.ts'
+import { tidy } from '../recordModel.ts'
 import { change } from '../recordStorage.ts'
 import { Database } from 'bun:sqlite'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -11,7 +14,7 @@ import { here, type HereNeeds } from '../here.ts'
 import { placeEntryFor, Runs, TICKET, headless } from '../live.ts'
 import { placeKey } from '../place.ts'
 import { PROGRAM, databaseFile, type Active, type Program } from '../program.ts'
-import { assign, homeOf, born, markSession, readPlaces } from '../record.ts'
+import { assign, homeOf, born, follow, byToken, passToken, markSession, readPlaces } from '../record.ts'
 import { decide } from '../src/view/places.ts'
 
 /**
@@ -151,6 +154,158 @@ export class OpenCodeWorld implements PlacesWorld {
       places.places[key]!.sessions.push(id)
       places.sessions[id] = { added: new Date().toISOString(), lastActive: null, label: title, home: key, ...(task ? { task: true as const } : {}) }
     }))
+  }
+
+  private onDisk() {
+    return tidy(JSON.parse(readFileSync(join(this.project, '.kehikot', 'opencode', 'places.json'), 'utf8')))
+  }
+
+  async handoff(from: string, to: string, space: string): Promise<void> {
+    const old = this.id(from)
+    const next = this.conversation(to)
+    const token = 'session-change-test-key-123456'
+    this.must(markSession(this.project, old, (entry) => {
+      entry.token = token
+      entry.turned = true
+      entry.decisions = [
+        { at: 1, id: 'answered', text: 'Previous?', choices: [], closed: { at: 2, kind: 'answered', answer: 'Yes' } },
+        { at: 3, id: 'waiting', text: 'Pending?', choices: ['A', 'B'] },
+      ]
+      return true
+    }))
+    this.must(change(this.project, places => {
+      places.sessions[next] = { added: new Date().toISOString(), label: to, lastActive: null, decision: { at: 4, text: 'More?', choices: [] } }
+    }))
+    this.must(follow(this.project, old, next, { label: to }))
+    // Read through the restart parser synchronously, before held writes can flush.
+    const disk = this.onDisk()
+    const key = this.key(space)
+    const history = disk.sessions[next]?.decisions
+    if (disk.sessions[old]?.decisions || disk.sessions[old]?.decision ||
+        history?.map(q => q.id).join() !== 'answered,waiting,legacy-4' ||
+        history[0]?.closed?.kind !== 'answered' || history[0].closed.answer !== 'Yes' ||
+        history[1]?.choices.join() !== 'A,B' || history[1].closed || disk.sessions[next]?.decision?.id !== 'legacy-4') {
+      throw new Error('Verified continuation lost decision history')
+    }
+    if (homeOf(disk, old) || homeOf(disk, next) !== key || disk.places[key]?.own !== next ||
+        disk.places[key]?.current !== next || byToken(disk, token)?.id !== next ||
+        !disk.sessions[old]?.turned || !placeEntryFor(disk, next) || placeEntryFor(disk, old)) {
+      throw new Error('Continuation did not commit the new owner, token and preserved history together')
+    }
+  }
+
+  async switchOnly(from: string, to: string): Promise<void> {
+    const old = this.id(from)
+    const next = this.id(to)
+    const token = 'session-change-test-key-123456'
+    this.must(change(this.project, (places) => {
+      places.sessions[old]!.token = token
+      places.sessions[old]!.decision = { at: 1, text: 'Private?', choices: ['Yes'] }
+    }, true))
+    const reply = agentMessageSchema.parse({
+      id: 1, at: new Date().toISOString(), from: { module: 'kehikot.inbox', name: 'Inbox', person: true, session: null, place: { epic: null, kehikko: null } },
+      to: { session: { module: ID, session: old } }, answers: 'Private?', answerItem: { module: ID, id: `${old}:decision:legacy-1` }, body: 'Yes',
+    })
+    const program: Program = {
+      ...this.program_,
+      supports: async (file) => ({ ...await this.program_.supports(file), backgrounds: false, lists: true, plugins: false, configures: false }),
+    }
+    const guards = placedGuardsSchema.parse([{ module: 'kehikot.queue', name: 'Queue', guard: {
+      id: 'checks', tool: 'shell', match: { commands: ['bun test'] }, action: 'rewrite', rewrite: 'queue {command}', why: 'Queue checks',
+    } }])
+    const asked = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    let delay = false
+    const runs = new Runs({
+      program, screen: headless, every: null, watchEvery: null, meterEvery: null,
+      host: null, doors: async () => [], posting: async () => ({ action: 'none' }), place: async () => {
+        if (delay) {
+          asked.resolve()
+          await release.promise
+        }
+        return { doors: [], modules: [], absent: [], everywhere: null, messages: delay ? [reply] : null, messagesMore: 0, guards }
+      }, configBase: this.dir('config'),
+      spawn: () => ({ pid: 0, write() {}, resize() {}, kill() {}, onData() {}, onExit() {} }),
+    })
+    const seen: string[] = []
+    const run = await runs.open({ what: 'session', projectPath: this.project, place: this.place('Auth'), session: old, cols: 120, rows: 40 },
+      { say(message) { if (typeof message.session === 'string') seen.push(message.session) }, output() {}, close() {} })
+    if ('code' in run) throw new Error(run.why)
+    // The stand-in uses the original token without installing a terminal configuration.
+    run.token = token
+    const owns = () => runs.deliverySessions().some((one) => one.own && one.token === token)
+    if (!owns()) throw new Error('Original session did not own delivery')
+    const switchTo = async (id: string) => {
+      this.running.splice(0, this.running.length, { session: id, kind: 'interactive', called: 'interactive', handle: null, pid: run.pty.pid, cwd: this.project, startedAt: 1, name: to })
+      await runs.track(run)
+      if (run.settled !== old || runs.sessionOf(old) !== old || (id !== old && (runs.find(id) === run || seen.includes(id)))) {
+        throw new Error('A terminal switch changed the original viewer or session address')
+      }
+    }
+    const command = { command: 'bun test' }
+    const rewrite = await runs.guard(old, token, command, false)
+    if (!rewrite || rewrite === 'unknown' || !('command' in rewrite) || !rewrite.command.includes(`KEHIKOT_PLACE=${token}`)) {
+      throw new Error('Expected the original session to receive its guarded rewrite')
+    }
+    delay = true
+    const late = runs.context('UserPromptSubmit', old, token)
+    await Promise.race([asked.promise, late.then(() => { throw new Error('No host request to delay') })])
+    const extra = this.conversation('Unassigned')
+    for (const id of [next, extra]) {
+      await switchTo(id)
+      if (id === next) {
+        release.resolve()
+        if (await late) throw new Error('Late context reached a switched terminal')
+      }
+      const denied = await runs.guard(id, token, command, false)
+      if (!denied || denied === 'unknown' || !('action' in denied) || denied.action !== 'deny') throw new Error('Switched chat inherited a cached rewrite')
+      if (runs.sessionOf(run.id) === id || runs.taskView(id) || runs.rehome(id, this.place('Auth')) || runs.startedOf(token) || runs.placeOf(token, this.project) ||
+          runs.tellFinished(token, 'needs-decision', 'Foreign?') || runs.tellAdopted(token, 'needs-decision', 'Foreign?') ||
+          runs.tellVouched(token, 'needs-decision', 'Foreign?', { project: this.project, conversation: old }) ||
+          runs.deliver(old, 'Yes', [reply]) || await runs.context('UserPromptSubmit', old, token, 'cancel legacy-1')) {
+        throw new Error('Switched terminal used the original chat’s alias, token or decisions')
+      }
+      runs.received(token, [reply])
+      const saved = readPlaces(this.project)
+      if (!saved.ok || saved.value.sessions[old]?.decision?.text !== 'Private?' || saved.value.sessions[old]?.decisions ||
+          saved.value.sessions[id]?.decision) throw new Error('Switch changed a decision')
+      if (owns() || (await runs.recordedPlace(token, this.project)).place ||
+          byToken(this.onDisk(), token)?.id !== old) throw new Error('Switched terminal inherited authority')
+    }
+    await switchTo(old)
+    if (!owns()) throw new Error('Returning to the original conversation did not restore delivery')
+    this.must(assign(this.project, this.place('Auth'), extra, { own: true, replace: [old] }))
+    if (owns()) throw new Error('Replaced chat kept delivery')
+    this.must(assign(this.project, this.place('Auth'), old, { own: true, replace: [extra] }))
+  }
+
+  async conflictingHandoff(from: string, to: string): Promise<void> {
+    const old = this.id(from)
+    const next = this.id(to)
+    const token = 'session-change-test-key-123456'
+    const program: Program = { ...this.program_, topOf: async () => ({ id: next }) }
+    const runs = new Runs({ program, spawn: () => { throw new Error('unexpected spawn') }, screen: headless, every: null, watchEvery: null })
+    runs.know(this.project)
+    await runs.recovered(this.project)
+    this.must(change(this.project, (places) => { places.sessions[old]!.token = token }, true))
+    const before = JSON.stringify(this.onDisk())
+    const folder = join(this.project, '.kehikot', 'opencode')
+    const unassigned = this.conversation('Not yet attached')
+    chmodSync(folder, 0o500)
+    try {
+      if (follow(this.project, old, unassigned).ok || JSON.stringify(this.onDisk()) !== before) throw new Error('Failed handoff changed the record')
+    } finally {
+      chmodSync(folder, 0o700)
+    }
+    if (follow(this.project, old, next).ok) throw new Error('Cross-space continuation accepted')
+    const passed = passToken(this.project, old, next)
+    if ((passed.ok && byToken(passed.value, token)?.id !== old) || JSON.stringify(this.onDisk()) !== before) {
+      throw new Error('A cross-space switch moved the original token')
+    }
+    const seen: string[] = []
+    const result = await runs.open({ what: 'session', projectPath: this.project, place: this.place('Auth'), session: old, cols: 120, rows: 40 },
+      { say(message) { if (typeof message.session === 'string') seen.push(message.session) }, output() {}, close() {} })
+    if (!('code' in result) || seen.includes(next) || JSON.stringify(this.onDisk()) !== before) throw new Error('Refused continuation reached the viewer')
   }
 
   async failedStart(space: string): Promise<void> {
