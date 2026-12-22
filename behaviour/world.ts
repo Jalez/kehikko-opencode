@@ -157,6 +157,8 @@ export class OpenCodeWorld implements PlacesWorld {
     const blocked = this.dir('blocked')
     writeFileSync(join(blocked, '.kehikot'), 'not a directory')
     if (assign(blocked, this.place(space), this.id('Plan the login')).ok) throw new Error('Assigned through a blocked record path')
+    const replacement = assign(blocked, this.place(space), this.id('Plan the login'), { own: true, replace: [] })
+    if (replacement.ok || readPlaces(blocked).ok) throw new Error('Blocked path looked like a free space')
     const project = this.dir('fresh')
     const place = this.place(space)
     const folder = join(project, '.kehikot', 'opencode')
@@ -173,7 +175,10 @@ export class OpenCodeWorld implements PlacesWorld {
       calls.push(Boolean(JSON.parse(readFileSync(file, 'utf8')).starting?.[key]?.handle))
       throw new Error('simulated spawn failure')
     }, screen: headless, every: null, watchEvery: null })
-    const open = () => runs.open({ what: 'session', projectPath: project, place, session: null, cols: 120, rows: 40 }, { say() {}, output() {}, close() {} })
+    const open = (projectPath = project) => runs.open({ what: 'session', projectPath, place, session: null, cols: 120, rows: 40 }, { say() {}, output() {}, close() {} })
+    if (!('code' in await open(blocked)) || calls.length || readFileSync(join(blocked, '.kehikot'), 'utf8') !== 'not a directory') {
+      throw new Error('Blocked record path allowed a launch or changed the file')
+    }
     chmodSync(folder, 0o500)
     try {
       const first = await open()

@@ -181,6 +181,15 @@ function fileFor(projectPath: string | null | undefined, make: boolean, name: st
      into, and again after, for what mkdir just made. */
   const escaped = escapesAny(root.value, levels)
   if (escaped) return { ok: false, error: escaped }
+  // A file in either directory position is a storage error even for a
+  // reader. Treating the record as empty would allow another launch.
+  try {
+    if (levels.some((level) => existsSync(level) && !statSync(level).isDirectory())) {
+      return { ok: false, error: 'The project’s agent record folder is blocked by a file.' }
+    }
+  } catch {
+    return { ok: false, error: 'Could not check the project’s agent record folder.' }
+  }
   if (make) {
     try {
       mkdirSync(dir, { recursive: true })
