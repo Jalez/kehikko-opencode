@@ -65,3 +65,13 @@ Feature: One conversation per space
     And the program still has "Plan the login"
     When the person opens "Auth"
     Then "Draft the docs" is on screen
+
+  Scenario: Concurrent opens share a resume and a missing transcript never starts a fresh chat
+    Given the space "Auth" whose own conversation is "Plan the login"
+    When two windows reopen "Auth" together after a restart
+    Then "Auth" lists only "Plan the login"
+
+  Scenario: A multi-space history without an explicit home never receives sleeping delivery
+    Given the space "Auth" whose own conversation is "Plan the login"
+    When the person replaces the owner of "Auth" beside a multi-space history
+    Then the program still has "Legacy"

@@ -30,6 +30,8 @@ const features = readdirSync(import.meta.dir)
 /* Three worlds, one binding: every sentence of every feature has one definition, of whichever world plays it. */
 type World = OpenCodeWorld | SecurityWorld | ProgramWorld
 const steps = [...placesSteps<OpenCodeWorld>(), ...defineSteps<OpenCodeWorld>((define) => {
+  define('the person replaces the owner of {string} beside a multi-space history', (w, space) => w.scopedReplacement(String(space)))
+  define('two windows reopen {string} together after a restart', (w, space) => w.reopenTogether(String(space)))
   define('the person keeps {string} in {string}', (w, title, space) => w.choose(String(space), String(title)))
 }), ...securitySteps, ...connectionSteps, ...programSteps] as unknown as StepDefinition<World>[]
 const catalogue = readFileSync(join(import.meta.dir, '../docs/use-cases.md'), 'utf8')

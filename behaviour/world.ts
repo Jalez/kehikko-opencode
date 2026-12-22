@@ -8,10 +8,10 @@ import type { PlacesWorld } from 'kehikot-agent-kit/behaviour/places-steps'
 
 import { answer, type Listing } from '../doors.ts'
 import { here, type HereNeeds } from '../here.ts'
-import { Runs, TICKET, headless } from '../live.ts'
+import { placeEntryFor, Runs, TICKET, headless } from '../live.ts'
 import { placeKey } from '../place.ts'
 import { PROGRAM, databaseFile, type Active, type Program } from '../program.ts'
-import { born, markSession, readPlaces } from '../record.ts'
+import { assign, homeOf, born, markSession, readPlaces } from '../record.ts'
 import { decide } from '../src/view/places.ts'
 
 /**
@@ -151,6 +151,53 @@ export class OpenCodeWorld implements PlacesWorld {
       places.places[key]!.sessions.push(id)
       places.sessions[id] = { added: new Date().toISOString(), lastActive: null, label: title, home: key, ...(task ? { task: true as const } : {}) }
     }))
+  }
+
+  async scopedReplacement(space: string): Promise<void> {
+    const historical = this.conversation('Legacy')
+    const key = this.key(space)
+    const other = this.key('Elsewhere')
+    const old = this.listedNow(space)[0]!
+    this.must(change(this.project, (places) => {
+      places.sessions[historical] = { added: new Date().toISOString(), lastActive: null, label: 'Legacy' }
+      places.places[key]!.sessions.push(historical)
+      places.places[other] = { ...this.place('Elsewhere'), kehikko: null, sessions: [historical], current: historical }
+    }))
+    const before = await this.listing(space)
+    if (before.attached?.length !== 1 || before.attached[0] !== old) throw new Error('Legacy history counted as attached')
+    const id = this.conversation('New owner')
+    const place = this.place(space)
+    if (assign(this.project, place, id, { own: true, replace: [old, historical] }).ok) throw new Error('Cross-space replacement accepted')
+    this.must(assign(this.project, place, id, { own: true, replace: [old] }))
+    const read = readPlaces(this.project)
+    if (!read.ok) throw new Error(read.error)
+    const record = read.value
+    if (record.sessions[historical]?.detached || !record.places[other]?.sessions.includes(historical) ||
+        !record.places[key]?.sessions.includes(historical) || homeOf(record, historical) || placeEntryFor(record, historical) ||
+        placeEntryFor(record, old) || !placeEntryFor(record, id)) throw new Error('Unsafe historical membership after replacement')
+  }
+
+  async reopenTogether(space: string): Promise<void> {
+    const attempts: string[] = []
+    const program: Program = {
+      ...this.program_,
+      settled: async (_project, id) => {
+        attempts.push(id)
+        return null // The saved transcript is unavailable on this machine.
+      },
+    }
+    const runs = new Runs({ program, spawn: () => { throw new Error('unexpected spawn') }, screen: headless, every: null, watchEvery: null })
+    const open = (key: string) => runs.open({
+      what: 'session', projectPath: this.project, session: null, cols: 120, rows: 40,
+      place: { ...this.place(space), kehikko: { key } },
+    }, { say() {}, output() {}, close() {} })
+    const expected = this.listedNow(space)[0]
+    const results = await Promise.all([open('k1a2b3c4'), open('k9a8b7c6')])
+    if (attempts.length !== 1 || attempts[0] !== expected || !results.every((result) => 'code' in result)) {
+      throw new Error(`Expected one resume and no fallback, got ${JSON.stringify(attempts)} for ${expected}`)
+    }
+    await open('k9a8b7c6')
+    if (attempts.at(1) !== expected) throw new Error('A failed start must allow a retry by the same id')
   }
 
   async choose(space: string, title: string): Promise<void> {

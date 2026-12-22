@@ -1,4 +1,4 @@
-import { attachedIds, SessionStarts, AttachmentConflict } from 'kehikot-agent-kit/record/belong'
+import { ambiguousHome, attachedIds, SessionStarts, AttachmentConflict } from 'kehikot-agent-kit/record/belong'
 import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { open as openFile, stat } from 'node:fs/promises'
@@ -33,7 +33,7 @@ import { placeSpace, type SpaceStep } from './spaces.ts'
 import { extrasItem, type Extra } from 'kehikot-agent-kit/serve/extras-item'
 import { PERSON_FRAME, cutOffs, cutOffWords, lastPrompt, midTurn } from './cutoff.ts'
 import { LABEL_CHARS, PROGRAM, WORDS, headOf, home, learnSession, learnedSession, recordFile, type Able, type Active, type ActiveStatus, type Program, type Running, type State } from './program.ts'
-import { PLACE_TOKEN, recordedFolder, assign, attach, born, currentAt, listedAt, readsOnly, startedForSpace, byToken, follow, homeOf, isDetached, isPlaceless, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readRefusedFolders, readSettings, recordedIds, sighted, stayDetached, passToken, tokenFor, type NamedPlace, type PlaceEntry, type Places } from './record.ts'
+import { PLACE_TOKEN, recordedFolder, assign, attach, born,  readsOnly, startedForSpace, byToken, follow, homeOf, isDetached, isPlaceless, placeAt, markSession, markSessions, note, projectRoot, readPlaces, readRefusedFolders, readSettings, recordedIds, sighted, stayDetached, passToken, tokenFor, type NamedPlace, type PlaceEntry, type Places } from './record.ts'
 import { decisionReply, endReply, type AnswerWay, type Standing } from 'kehikot-agent-kit/serve/told'
 import { readKeptGuards, writeKeptGuards } from './restarted.ts'
 import { removeKit, sessionKit, sweepKits, writeUnguarded } from './skills.ts'
@@ -913,15 +913,12 @@ export function waitingOf(event: string, said: { get(name: string): string | nul
 /** Whether a conversation has had a turn: heard working or finishing, or recorded by the program (the kit's `record/restart`). */
 export { hadTurn }
 
-/** The place a conversation's Inbox line goes to: the place it is open at, else the one it belongs to, else the first that lists it. */
+/** Only the sole attached session can represent a place in the Inbox. */
 export function placeEntryFor(places: Places, id: string): PlaceEntry | null {
-  /* The first by key of the few places that name it (`currentAt`, `listedAt`: indexed once per record), never a sort of every place for every conversation. */
-  const first = (keys: readonly string[]) => (keys.length ? places.places[[...keys].sort((a, b) => a.localeCompare(b))[0]!]! : null)
-  const current = first(currentAt(places, id))
-  if (current) return current
-  const home = homeOf(places, id)
-  if (home && Object.hasOwn(places.places, home)) return places.places[home]!
-  return first(listedAt(places, id))
+  const key = homeOf(places, id)
+  if (!key) return null
+  const ids = attachedIds(places, key)
+  return ids.length === 1 && ids[0] === id ? places.places[key]! : null
 }
 
 /** A place as an Inbox line carries it (`ActivityRow['place']`). */
@@ -1160,6 +1157,7 @@ export class Runs {
   private readonly now: () => number
   private readonly log: (line: string) => void
   /** Opens in flight, by id, so two viewers arriving together get one run and not two. */
+  private readonly resolving = new Map<string, Promise<Top | null>>()
   private readonly launches = new SessionStarts<Run | Refusal>()
   private readonly starting = new Map<string, Promise<Run | Refusal>>()
   /** Pages following along (see `subscribe`). */
@@ -2060,7 +2058,12 @@ export class Runs {
        resumed by itself but as the conversation that spawned it, which the record is rewritten to; one whose parent
        is not here is said in plain words. */
     if (asked.session && !this.find(asked.session)) {
-      const top = await this.topOf(projectPath, asked.session)
+      const key = JSON.stringify([projectPath, asked.session])
+      const lookup = this.resolving.get(key) ?? this.topOf(projectPath, asked.session)
+      this.resolving.set(key, lookup)
+      const top = await lookup.finally(() => {
+        if (this.resolving.get(key) === lookup) this.resolving.delete(key)
+      })
       if (top && 'orphan' in top) return { code: CLOSED.orphaned, why: ORPHANED }
       if (top && top.id !== asked.session) {
         viewer.say({ session: top.id })
@@ -2375,6 +2378,7 @@ export class Runs {
       if (!read.ok) return { code: CLOSED.refused, why: read.error }
       const ids = attachedIds(read.value, key)
       if (!asked.session && ids.length) return refused()
+      if (asked.session && ambiguousHome(read.value, asked.session)) return refused()
       if (asked.session && ids.length && !ids.includes(asked.session) && !isDetached(read.value, asked.session)) return refused()
       for (const run of this.runs.values()) {
         if (run.ended || run.what !== 'session' || run.projectPath !== projectPath || run.key !== key || run.placeless) continue
@@ -3172,10 +3176,13 @@ export class Runs {
     // the conversation alone, even when a viewer still holds its old place.
     const records = new Map<string, ReturnType<typeof readPlaces>>()
     return rows.map((row) => {
-      if (!row.project || !row.place) return row
+      if (!row.place) return row
+      if (!row.project) return { ...row, place: undefined }
       const read = records.get(row.project) ?? readPlaces(row.project)
       records.set(row.project, read)
-      return read.ok && isDetached(read.value, row.session ?? row.id) ? { ...row, place: undefined } : row
+      const id = row.session ?? row.id
+      const place = read.ok ? placeEntryFor(read.value, id) : null
+      return { ...row, place: place ? rowPlace(place) : undefined }
     })
       .filter((row) => !this.outlived(row))
       .slice(0, ACTIVITY_ITEMS)

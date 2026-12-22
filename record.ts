@@ -173,8 +173,8 @@ export function passToken(projectPath: string | null | undefined, from: string, 
 /**
  * The place a conversation belongs to, as the record says — or null. A file
  * written before `home` existed says it too, when it can be read as a fact:
- * the one place that lists the conversation, or, of several, the one place
- * that has it as its last open. Anything else is not assigned: never guessed.
+ * the only place that lists the conversation. Multiple listings without a home
+ * carry no authority, regardless of which was last open.
  * One a person disconnected (`detached`) and nobody assigned since belongs
  * nowhere: no listing is read for it.
  */
@@ -188,9 +188,7 @@ export function homeOf(places: Places, id: string): string | null {
   if (isPlaceless(places, id)) return null
   /* The places that list it, from the record's index (`listedAt`): never a scan of every place for every conversation. */
   const listing = listedAt(places, id)
-  if (listing.length === 1) return listing[0]!
-  const current = listing.filter((key) => places.places[key]!.current === id)
-  return current.length === 1 ? current[0]! : null
+  return listing.length === 1 ? listing[0]! : null
 }
 
 /**
