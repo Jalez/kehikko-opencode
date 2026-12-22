@@ -182,7 +182,11 @@ function fileFor(projectPath: string | null | undefined, make: boolean, name: st
   const escaped = escapesAny(root.value, levels)
   if (escaped) return { ok: false, error: escaped }
   if (make) {
-    mkdirSync(dir, { recursive: true })
+    try {
+      mkdirSync(dir, { recursive: true })
+    } catch {
+      return { ok: false, error: 'Could not save the attachment. Check the project’s .kehikot folder and retry.' }
+    }
     const after = escapesAny(root.value, levels)
     if (after) return { ok: false, error: after }
   }

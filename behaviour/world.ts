@@ -154,6 +154,9 @@ export class OpenCodeWorld implements PlacesWorld {
   }
 
   async failedStart(space: string): Promise<void> {
+    const blocked = this.dir('blocked')
+    writeFileSync(join(blocked, '.kehikot'), 'not a directory')
+    if (assign(blocked, this.place(space), this.id('Plan the login')).ok) throw new Error('Assigned through a blocked record path')
     const project = this.dir('fresh')
     const place = this.place(space)
     const folder = join(project, '.kehikot', 'opencode')
