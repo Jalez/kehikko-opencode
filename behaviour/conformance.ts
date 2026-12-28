@@ -52,14 +52,14 @@ const startThroughTheDoor = taskDoor(START_PATH, (request, url) => HOST_DOOR(req
  * conformance test passed `expectAgentConformance`. Nothing is made until the first scenario needs it.
  */
 export const conformanceSteps = agentConformanceSteps(async () => {
-  const options = fixture.options({
+  const { tasks, ...options } = fixture.options({
     ...fixtureModule.conformance,
     start: startThroughTheDoor, resume: resumed, heldToReading,
     sessions: { outside: 'ses_44444444444444444444444444444444', launched: 'ses_55555555555555555555555555555555' },
   })
   const { tasks } = options
   if (!tasks) throw new Error('The agent.tasks scenarios require a task fixture')
-  return options
+  return { ...options, tasks }
 })
 
 /** What the conformance's run needs around it: the folders it made go, and this module's doors on a port (when it has any). */
