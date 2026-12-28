@@ -28,6 +28,10 @@ framing it: a session belongs to a project, and only a host says which.
   (`opencode --session <id>`), or a new one. The conversation chooser lists this kehikko's conversations;
   OpenCode's own `/sessions` and `/new` (`/clear`) work in it, and the record follows (the plugin
   names the conversation every prompt is in).
+- **After a restart**, the space reopens its attached conversation by ID. If it cannot
+  be restored, retry or disconnect the stale attachment from the space. This keeps
+  the conversation history in OpenCode. If several conversations are attached,
+  choose which to keep before opening the terminal.
 - **One conversation chooser**, as in the Codex module: the View menu holds one chooser labelled with the
   conversation on screen ("Conversation: Fix login bug"), with this kehikko's own and the other
   conversations here under their headings, each with what it is doing in words and when it was last

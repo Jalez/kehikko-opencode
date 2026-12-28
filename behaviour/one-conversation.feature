@@ -4,11 +4,12 @@ Feature: One conversation per space
   Runs Root starts in a space leave it by themselves once they end done.
   Any other conversation the space holds is said in the Inbox, and has a Delete that asks once.
 
-  Scenario: A legacy run beside another conversation requires a choice
+  Scenario: A historical task leaves the current personal conversation available
     Given the space "Auth" whose own conversation is "Plan the login"
     And Root started a run "Fix the tests" in "Auth"
     When the person opens "Auth"
-    Then "Choose a conversation" is on screen
+    Then "Plan the login" is on screen
+    And "Auth" lists "Plan the login" and "Fix the tests"
 
   Scenario: A legacy last open cannot decide ownership
     Given the space "Auth" whose own conversation is "Plan the login"
@@ -105,3 +106,8 @@ Feature: One conversation per space
     When the terminal switches from "Original" to "Existing" without a handoff
     Then "Auth" lists only "Original"
     And "Docs" lists only "Existing"
+
+  Scenario: Disconnect a stale conversation after a failed restore without losing its history
+    Given the space "Auth" whose own conversation is "Plan the login"
+    When the person disconnects the stale conversation in "Auth"
+    Then the program still has "Plan the login"
