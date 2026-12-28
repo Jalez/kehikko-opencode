@@ -11,6 +11,7 @@ import { conformanceHooks, conformanceSteps } from './conformance.ts'
 import { connectionSteps, ProgramWorld, programSteps } from './program-steps.ts'
 import { securitySteps } from './security-steps.ts'
 import { SecurityWorld } from './security-world.ts'
+import { usageSteps } from './usage-steps.ts'
 import { OpenCodeWorld } from './world.ts'
 
 /**
@@ -39,7 +40,7 @@ const steps = [...placesSteps<OpenCodeWorld>(), ...defineSteps<OpenCodeWorld>((d
   define('two windows retry {string} after a storage failure and a failed launch', (w, space) => w.failedStart(String(space)))
   define('two windows reopen {string} together after a restart', (w, space) => w.reopenTogether(String(space)))
   define('the person keeps {string} in {string}', (w, title, space) => w.choose(String(space), String(title)))
-}), ...decisionSteps, ...securitySteps, ...connectionSteps, ...programSteps] as unknown as StepDefinition<World>[]
+}), ...decisionSteps, ...usageSteps, ...securitySteps, ...connectionSteps, ...programSteps] as unknown as StepDefinition<World>[]
 const catalogue = readFileSync(join(import.meta.dir, '../docs/use-cases.md'), 'utf8')
 const known = Array.from(catalogue.matchAll(/^## (UC-[A-Z0-9-]+) /gm), match => match[1]!)
 runFeatures<World>({ features, steps, useCases: { known, uncovered: [] }, world: async () => new OpenCodeWorld(), worlds: { program: async () => new ProgramWorld(), security: async () => new SecurityWorld() }, runner: { describe, test } })

@@ -317,6 +317,11 @@ sst/opencode), and the stand-in was made to do the same.
   `Stop`, `Interrupt` at its prompt; `SessionStart`, `UserPromptSubmit`, `PostToolUse` working;
   `PermissionRequest`, `AskUser` waiting. A line that starts no turn (no `chat.message`) counts as
   back at the prompt after five quiet seconds. The Inbox state is unchanged: `Ready` is no state.
+- **Out of usage** (`session/retry.ts` at 1.19.5). `session.status` with `type: 'retry'` names a usage limit in
+  `action.reason`: `free_tier_limit` or `account_rate_limit`. Every other retry has no reason and is not one. `next`
+  is when OpenCode tries again: the reset when the provider named one, else OpenCode's own back-off (40 s at most), so
+  a `next` within a minute is no reset, and the limit stands for fifteen minutes. The conversation's next answer ends
+  it. Read from the source; no account here has met a limit.
 - **The stand-in keeps the same status list** and answers `client.session.status()` from it.
 
 - **A task's first prompt.** `--prompt` is set in the home screen's prompt box and submitted once, when

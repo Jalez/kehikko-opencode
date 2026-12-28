@@ -57,6 +57,8 @@ import { CLEAR, type GuardNeeds, context, guard, readTold, unguardedHook, type G
 import type { PlacedGuard } from 'kehikot-module-protocol'
 import { ID } from './manifest.ts'
 import { ToolCalls } from 'kehikot-agent-kit/run/tool-calls'
+import { UsageLimits, type UsageLimit } from 'kehikot-agent-kit/run/usage-limits'
+import { limitWords, type LimitSaid } from './usage.ts'
 import { stepRecorder } from 'kehikot-agent-kit/record/turns'
 import { betweenTools } from 'kehikot-agent-kit/serve/between-tools'
 import type { TurnRecorder } from 'kehikot-agent-kit/record/turns'
@@ -1444,6 +1446,17 @@ export class Runs {
   private readonly feeding = new Map<string, number>()
   /** The Inbox lines the projects' records hold besides the sessions' states (`recordRows`), by project. */
   private readonly extras = new Map<string, ActivityRow[]>()
+  /** The conversations out of usage, and until when (usage.ts, the kit's `UsageLimits`); kept in the project's record. */
+  private readonly limits = new UsageLimits({
+    now: () => this.now(),
+    changed: () => this.changed(),
+    place: (projectPath, id) => {
+      const read = readPlaces(projectPath)
+      return read.ok ? rowPlace(placeEntryFor(read.value, id)) : undefined
+    },
+    says: limitWords,
+    keep: (projectPath, id, limit) => this.keepLimit(projectPath, id, limit),
+  })
   /**
    * Where each token this process gave out was started — the place a session's hooks speak from
    * (context.ts) before its run exists, and after: a background conversation's is also kept in its
@@ -1667,6 +1680,8 @@ export class Runs {
       idsOf: (places) => recordedIds(places),
       rows: (places, projectPath, now) => {
         this.learnTitles(places, projectPath)
+        /* Out of usage before a restart of this module, and still. */
+        for (const [id, { limit, ignored }] of Object.entries(places.sessions)) if (limit && limit.until > now && !ignored && !this.limits.of(projectPath, id)) this.limits.set(projectPath, id, limit)
         return recordRows(places, projectPath, now, this.programTitles)
       },
       transcript: (projectPath, id) => recordFile(projectPath, id),
@@ -2738,6 +2753,16 @@ export class Runs {
     })
   }
 
+  /** Write a conversation's limit in its record, or take it off; one the record does not hold yet is written when it does (`settle`). */
+  private keepLimit(projectPath: string, id: string, limit: UsageLimit | null): void {
+    markSession(projectPath, id, (entry) => {
+      if (entry.limit?.since === limit?.since && entry.limit?.until === limit?.until) return false
+      if (limit) entry.limit = limit
+      else delete entry.limit
+      return true
+    })
+  }
+
   /** Ask the program whether this session exists yet, and what it is called; record what it says. */
   async settle(run: Run): Promise<void> {
     if (run.what !== 'session' || run.switchedTo) return
@@ -2765,8 +2790,10 @@ export class Runs {
     } else {
       note(run.projectPath, run.settled, { label, lastActive: known?.lastActive })
     }
-    /* Asked before the record held it. */
+    /* Asked, or out of usage, before the record held it. */
     this.questions.fileQuestions(run)
+    const limit = this.limits.of(run.projectPath, run.settled)
+    if (limit) this.keepLimit(run.projectPath, run.settled, limit)
     if (label && label !== run.label) {
       run.label = label
       for (const viewer of run.viewers) viewer.say({ label, session: run.settled })
@@ -2993,6 +3020,16 @@ export class Runs {
     return this.viewed.lookedAt(projectPath, id)
   }
 
+  /** The tokens of an answer, a compaction (meter.ts) or a usage limit (usage.ts): nothing about the session's state. */
+  private heardUse(run: Run, id: string, event: string, usage: Reported | null, limit: LimitSaid): void {
+    if (typeof limit === 'number') this.limits.clear(run.projectPath, id, limit)
+    else if (limit) this.limits.met(run.projectPath, id, limit.at, limit.until)
+    if (event === 'OutOfUsage') return
+    if (event === 'Usage' && usage) this.gauges.usage(id, usage, this.now())
+    if (event === 'Compacted') this.gauges.compacted(id, this.now())
+    if (run.settled === id) void this.meter(run)
+  }
+
   /**
    * The program in a session reported something (see "Told, not read").
    *
@@ -3001,26 +3038,22 @@ export class Runs {
    * the caller answers every such thing the same way, so that what is running
    * cannot be learned by asking.
    */
-  heard(session: string, secret: string | null, event: string, thread: string | null = null, agent: { id: string; type: string | null; task?: string | null } | null = null, usage: Reported | null = null, waiting: Waiting | null = null): boolean {
+  heard(session: string, secret: string | null, event: string, thread: string | null = null, agent: { id: string; type: string | null; task?: string | null } | null = null, usage: Reported | null = null, waiting: Waiting | null = null, limit: LimitSaid = null): boolean {
     const run = this.runs.get(session)
     if (!run || run.what !== 'session' || run.ended || !run.secret || !sameTicket(secret, run.secret)) return false
     // A late Stop from the original chat cannot restore a switched terminal.
     const prompt = event === 'SessionStart' || event === 'UserPromptSubmit'
     if (run.settled && thread && thread !== (run.switchedTo ?? run.settled) && this.program.isId(thread) &&
-        (prompt || (!run.switchedTo && !['SubagentStart', 'SubagentStop', 'Usage', 'Compacted'].includes(event)))) {
+        (prompt || (!run.switchedTo && !['SubagentStart', 'SubagentStop', 'Usage', 'OutOfUsage', 'Compacted'].includes(event)))) {
       void this.moveTo(run, thread).catch(() => {})
     }
     if (run.switchedTo) return true
     /* Not at `PostToolUse` here: the plugin says that word when a permission is answered too, before the tool runs. */
     if (run.token && (event === 'Stop' || event === 'Interrupt')) this.calls.turnOver(run.token)
     if (!WORDS.includes(event)) return true
-    /* The tokens of an answer, or a compaction (meter.ts): nothing about the session's state. */
-    if (event === 'Usage' || event === 'Compacted') {
+    if (event === 'Usage' || event === 'Compacted' || event === 'OutOfUsage') {
       const id = thread && this.program.isId(thread) ? thread : run.settled
-      if (!id) return true
-      if (event === 'Usage' && usage) this.gauges.usage(id, usage, this.now())
-      if (event === 'Compacted') this.gauges.compacted(id, this.now())
-      if (run.settled === id) void this.meter(run)
+      if (id) this.heardUse(run, id, event, usage, limit)
       return true
     }
     /* A subagent started or finished (research.ts): nothing about the session's own state, and its
@@ -3237,7 +3270,7 @@ export class Runs {
     // A disconnected process can still be working. Its activity belongs to
     // the conversation alone, even when a viewer still holds its old place.
     const records = new Map<string, ReturnType<typeof readPlaces>>()
-    return rows.map((row) => {
+    const placed = rows.map((row) => {
       if (!row.place) return row
       if (!row.project) return { ...row, place: undefined }
       const read = records.get(row.project) ?? readPlaces(row.project)
@@ -3247,7 +3280,7 @@ export class Runs {
       return { ...row, place: place ? rowPlace(place) : undefined }
     })
       .filter((row) => !this.outlived(row))
-      .slice(0, ACTIVITY_ITEMS)
+    return this.limits.list(placed, project ?? undefined)
   }
 
   /**
@@ -3505,6 +3538,7 @@ export class Runs {
   /** End everything: this process is stopping, and nothing it started may outlive it. */
   endAll(): void {
     this.toolCalls?.stop()
+    this.limits.end()
     for (const run of this.runs.values()) {
       kill(run.pty)
       /* This process is going: the session's folder goes now, not when the pty says it exited. */
