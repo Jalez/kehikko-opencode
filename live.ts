@@ -1121,8 +1121,238 @@ export interface RunsOptions {
 /** How long before a conversation OpenCode had no title for is asked again (`learnTitles`). */
 const TITLE_AGAIN = 60_000
 
-export class Runs {
+/** OpenCode's terminal adapter for the kit's delivery loop. The listing and its
+ * wake permissions must stay together across the host's read and resume. */
+class OpenCodeDelivery {
   readonly durable = false as const
+  constructor(private readonly port: {
+    runs: ReadonlyMap<string, Run>
+    projects: ReadonlySet<string>
+    unviewed: ReadonlyMap<string, Unviewed>
+    now(): number
+    log(line: string): void
+    standing: Runs['standing']
+    type: Runs['type']
+    start(project: string, id: string, asked: Extract<Opening, { what: 'session' }>): Promise<Run | Refusal>
+    resolve(project: string, id: string, edit: (entry: DecisionRecord) => boolean): void
+  }) {}
+
+  /** The tokens of those listed only for an answer to their question (`deliverySessions`, `answersQuestion`). */
+  readonly answersOnly = new Set<string>()
+  /** One wake per question asked, for the asleep conversations listed (the kit's `answer-wake`, Jalez/kehikko#694). In memory. */
+  readonly wakes = new QuestionWakes()
+  /** The asleep conversations last listed for delivery (`deliverySessions`), by session: where to resume each. */
+  private readonly asleep = new Map<string, { projectPath: string; place: NamedPlace }>()
+
+  private canDeliver(run: Run): boolean {
+    if (run.switchedTo || !run.settled) return false
+    const read = readPlaces(run.projectPath)
+    if (!read.ok) return false
+    const id = run.settled
+    return (isPlaceless(read.value, id) || Boolean(placeEntryFor(read.value, id))) &&
+      (!run.token || read.value.sessions[id]?.token === run.token)
+  }
+
+  /**
+   * The sessions a message may be typed into (protocol 2.48.0, `messageDelivery`), keyed by session
+   * id. Every run of a session this process started and holds the terminal of — never a view of one
+   * started elsewhere (no token, or `joined` and not `owned`) — where it stands (`standing`). And
+   * every conversation of a watched project this module gave a token to, used in the last day, with a
+   * place, that no run here holds: asleep (put away, or not open since a restart).
+   */
+  deliverySessions(): DeliverySession[] {
+    const out: DeliverySession[] = []
+    const held = new Set<string>()
+    for (const run of this.port.runs.values()) {
+      if (run.what !== 'session' || run.ended) continue
+      const key = run.settled ?? run.id
+      held.add(key)
+      held.add(run.id)
+      if (run.switchedTo) held.add(run.switchedTo)
+      if (run.rested || !this.canDeliver(run)) continue
+      const settings = readSettings(run.projectPath)
+      out.push({
+        key,
+        token: run.token,
+        own: run.token !== null && (run.joined === null || run.owned),
+        state: this.deliveryState(run),
+        wake: settings.wakeOnMessages,
+        act: settings.actOnMessages,
+      })
+    }
+    this.asleep.clear()
+    this.answersOnly.clear()
+    this.wakes.relist()
+    const since = this.port.now() - ASLEEP_FOR
+    for (const projectPath of this.port.projects) {
+      const read = readPlaces(projectPath)
+      if (!read.ok) continue
+      const settings = readSettings(projectPath)
+      for (const [id, entry] of Object.entries(read.value.sessions)) {
+        if (held.has(id) || !entry.token || entry.ignored) continue
+        const used = Date.parse(entry.lastActive ?? entry.added)
+        /* Used longer ago, and asking the person something: listed for their answer alone (`deliveryOf`). */
+        if (!Number.isFinite(used) || (used < since && !entry.decision)) continue
+        const at = placeEntryFor(read.value, id)
+        if (!at) continue
+        if (used < since) this.answersOnly.add(entry.token)
+        this.asleep.set(id, { projectPath, place: placeOf(at) })
+        out.push({
+          key: id,
+          token: entry.token,
+          own: true,
+          /* A job waiting at its prompt on the question it asked is typed into once per question (#694, the kit's `answer-wake`). */
+          state: this.wakes.state(id, entry.token, entry.decision?.at ?? null, this.port.unviewed.get(id)),
+          wake: settings.wakeOnMessages,
+          act: settings.actOnMessages,
+        })
+      }
+    }
+    return out
+  }
+
+  /**
+   * Whether the person pressed a key in the last `TYPING_QUIET_MS` that did not send a line (#751): a message
+   * or a reminder waits for them to stop, even when the line is empty for a moment. Not Compact and Clear,
+   * which are the person's own press.
+   */
+  private typedLately(run: Run): boolean {
+    return !run.prompt.sent && run.typedAt > 0 && this.port.now() - run.typedAt < TYPING_QUIET_MS
+  }
+
+  /** Where a run stands for something Kehikot types into it: `standing`, and `typing` while the person typed a moment ago (`typedLately`). */
+  private deliveryState(run: Run): DeliveryState {
+    const state = this.port.standing(run).state
+    return (state === 'idle' || state === 'busy') && this.typedLately(run) ? 'typing' : state
+  }
+
+  /**
+   * Type Kehikot's own line at the prompt and submit it (#751): `text`, then `submit` `ENTER_AFTER` later. The
+   * person's keys that come meanwhile are held (`holding`), and handed on `HELD_AFTER` after the submit key, so
+   * they begin a line of their own and none of them is sent inside this one. The caller has checked that
+   * nothing is at the prompt.
+   */
+  typeAtPrompt(run: Run, text: string, submit = '\r'): void {
+    run.holding = []
+    run.pty.write(text)
+    setTimeout(() => {
+      if (run.ended) {
+        run.holding = null
+        return
+      }
+      run.pty.write(submit)
+      setTimeout(() => this.release(run), HELD_AFTER).unref?.()
+    }, ENTER_AFTER).unref?.()
+  }
+
+  /** Hand on the person's keys held while Kehikot typed (`typeAtPrompt`), in order, as if they came now. */
+  private release(run: Run): void {
+    const held = run.holding ?? []
+    run.holding = null
+    if (run.ended) return
+    for (const data of held) this.port.type(run, data)
+  }
+
+  /** The run that holds a session now, by its id or the id it was opened as. */
+  runOf(key: string): Run | null {
+    for (const run of this.port.runs.values()) if (run.what === 'session' && !run.ended && (run.settled === key || run.id === key)) return run
+    return null
+  }
+
+  private submit(run: Run, text: string, event: 'typed' | 'reminded'): number {
+    const now = this.port.now()
+    run.prompt = { chars: 0, sentAt: now + ENTER_AFTER }
+    run.stirredAt = now
+    run.reminder[event](now)
+    this.typeAtPrompt(run, pasted(text))
+    return now
+  }
+
+  /**
+   * Type messages (`typedMessages`: Kehikot's frame around each sender's words) into a session's
+   * prompt as one bracketed paste and send it, through the pty the person's keys go to, exactly as
+   * Compact and Clear are typed. Only at its prompt: OpenCode's Enter during a turn would steer the
+   * message into it, and a message never steers a turn. Never into a question on screen or text the
+   * person has not sent. False when it cannot be now.
+   */
+  deliver(key: string, text: string, messages: readonly AgentMessage[] = []): boolean {
+    const run = this.runOf(key)
+    if (run && !this.canDeliver(run)) return false
+    if (!run || run.rested) return false
+    const state = this.deliveryState(run)
+    if (state !== 'idle') return false
+    if (!text.trim()) return false
+    const now = this.submit(run, text, 'typed')
+    /* A reply the person sent from the Inbox answers it; a module's or another session's note does not. */
+    const session = run.settled
+    if (session && messages.some(one => one.answerItem)) this.port.resolve(run.projectPath, session, entry => inboxDecisions(entry, session, messages, now))
+    this.port.log(`opencode: a message came for ${run.settled ?? run.id}, ${state === 'idle' ? 'idle at its prompt' : 'working'}; typed into it`)
+    return true
+  }
+
+  /**
+   * The reminder after a stall (protocol 2.56.0): for each session this process started and holds
+   * the terminal of, when `shouldRemind` says so — the person's "Remind the agent to say how its turn
+   * ended" and "Messages wake an idle session" on, its turn ended undeclared a while ago, idle at its
+   * prompt, nothing typed or sent by the person since, at most once a turn and never twice without
+   * their prompt between — type `TURN_REMINDER` at its prompt, one bracketed paste and Enter, the way
+   * a message is. Called on a clock (`REMIND_EVERY`). Returns how many were reminded.
+   */
+  remindStalls(): number {
+    let reminded = 0
+    for (const run of this.port.runs.values()) {
+      if (run.what !== 'session' || run.ended || run.rested || run.switchedTo) continue
+      const settings = readSettings(run.projectPath)
+      const state = this.deliveryState(run)
+      const own = run.token !== null && (run.joined === null || run.owned)
+      const decided = run.reminder.decide(this.port.now(), { on: settings.remindTurnEnd, wake: settings.wakeOnMessages, own, state })
+      if (!decided.remind) continue
+      this.submit(run, TURN_REMINDER, 'reminded')
+      this.port.log(`opencode: ${run.settled ?? run.id} stopped without saying how its turn ended; reminded once — ${decided.why}`)
+      reminded += 1
+    }
+    return reminded
+  }
+
+  /**
+   * Resume an asleep session for a message (protocol 2.48.0), the way a place resumes one: opened
+   * here with no viewer, and the messages typed in as its first prompt once it is at its prompt.
+   * Never one open in another process (`start` refuses it).
+   */
+  async resumeFor(key: string, text: string, messages: readonly AgentMessage[] = []): Promise<boolean> {
+    const where = this.asleep.get(key)
+    if (!where || this.runOf(key)) return false
+    const run = await this.port.start(where.projectPath, key, {
+      what: 'session',
+      projectPath: where.projectPath,
+      projectId: projectIdAt(where.projectPath),
+      place: where.place,
+      session: key,
+      unwatched: true,
+      cols: 120,
+      rows: 40,
+    })
+    if ('code' in run) {
+      this.port.log(`opencode: a message came for ${key}, which could not be resumed — ${run.why}`)
+      return false
+    }
+    this.port.log(`opencode: a message came for ${key}, asleep; resumed, and it is typed in at its prompt`)
+    /* Woken for the question it keeps open: not again for the same one (#694). */
+    this.wakes.woke(key)
+    const until = this.port.now() + RESUME_READY_MS
+    while (!run.ended && this.port.now() < until) {
+      if (this.port.standing(run).state === 'idle') return this.deliver(run.settled ?? run.id, text, messages)
+      await new Promise((done) => setTimeout(done, 500))
+    }
+    return false
+  }
+}
+
+export class Runs {
+  readonly terminalDelivery: OpenCodeDelivery
+  get durable() { return this.terminalDelivery.durable }
+  get answersOnly() { return this.terminalDelivery.answersOnly }
+  get wakes() { return this.terminalDelivery.wakes }
   readonly runs = new Map<string, Run>()
   /** What adds a step's conversation's turns to the step's record (the agent kit's `stepRecorder`); null for none. */
   private readonly recorder: TurnRecorder | null
@@ -1174,12 +1404,6 @@ export class Runs {
    * the background sessions of every epic and part of it are watched, not only those with a view.
    */
   private readonly projects = new Set<string>()
-  /** The tokens of those listed only for an answer to their question (`deliverySessions`, `answersQuestion`). */
-  readonly answersOnly = new Set<string>()
-  /** One wake per question asked, for the asleep conversations listed (the kit's `answer-wake`, Jalez/kehikko#694). In memory. */
-  readonly wakes = new QuestionWakes()
-  /** The asleep conversations last listed for delivery (`deliverySessions`), by session: where to resume each. */
-  private readonly asleep = new Map<string, { projectPath: string; place: NamedPlace }>()
   /** The background sessions of those projects' places that no run here is a view of, by session (see `Unviewed`). */
   private readonly unviewed = new Map<string, Unviewed>()
   /** The state each conversation was last seen in, and since when, by session id (see `entered`). */
@@ -1231,6 +1455,14 @@ export class Runs {
     this.port = options.port ?? (() => null)
     this.now = options.now ?? Date.now
     this.log = options.log ?? (() => {})
+    this.terminalDelivery = new OpenCodeDelivery({
+      runs: this.runs, projects: this.projects, unviewed: this.unviewed,
+      now: this.now, log: this.log,
+      standing: run => this.standing(run),
+      type: (run, data) => this.type(run, data),
+      start: (project, id, asked) => this.start(project, id, asked),
+      resolve: (project, id, edit) => this.resolve(project, id, edit),
+    })
     this.recorder = options.recorder ?? null
     const every = options.every === undefined ? Math.min(REST_EVERY, this.quiet) : options.every
     if (every !== null) setInterval(() => this.rest(), every).unref?.()
@@ -1641,212 +1873,19 @@ export class Runs {
     run.attendedAt = now
     run.typedAt = now
     if (which === 'compact' && run.settled) this.gauges.manual(run.settled, now)
-    this.typeAtPrompt(run, text)
+    this.terminalDelivery.typeAtPrompt(run, text)
     this.log(`opencode: ${text} typed into ${run.settled}, on a person's press in the page`)
     void this.meter(run)
     return true
   }
 
-  private canDeliver(run: Run): boolean {
-    if (run.switchedTo || !run.settled) return false
-    const read = readPlaces(run.projectPath)
-    if (!read.ok) return false
-    const id = run.settled
-    return (isPlaceless(read.value, id) || Boolean(placeEntryFor(read.value, id))) &&
-      (!run.token || read.value.sessions[id]?.token === run.token)
+  deliverySessions() { return this.terminalDelivery.deliverySessions() }
+  remindStalls() { return this.terminalDelivery.remindStalls() }
+  resumeFor(key: string, text: string, messages?: readonly AgentMessage[]) {
+    return this.terminalDelivery.resumeFor(key, text, messages)
   }
-
-  /**
-   * The sessions a message may be typed into (protocol 2.48.0, `messageDelivery`), keyed by session
-   * id. Every run of a session this process started and holds the terminal of — never a view of one
-   * started elsewhere (no token, or `joined` and not `owned`) — where it stands (`standing`). And
-   * every conversation of a watched project this module gave a token to, used in the last day, with a
-   * place, that no run here holds: asleep (put away, or not open since a restart).
-   */
-  deliverySessions(): DeliverySession[] {
-    const out: DeliverySession[] = []
-    const held = new Set<string>()
-    for (const run of this.runs.values()) {
-      if (run.what !== 'session' || run.ended) continue
-      const key = run.settled ?? run.id
-      held.add(key)
-      held.add(run.id)
-      if (run.switchedTo) held.add(run.switchedTo)
-      if (run.rested || !this.canDeliver(run)) continue
-      const settings = readSettings(run.projectPath)
-      out.push({
-        key,
-        token: run.token,
-        own: run.token !== null && (run.joined === null || run.owned),
-        state: this.deliveryState(run),
-        wake: settings.wakeOnMessages,
-        act: settings.actOnMessages,
-      })
-    }
-    this.asleep.clear()
-    this.answersOnly.clear()
-    this.wakes.relist()
-    const since = this.now() - ASLEEP_FOR
-    for (const projectPath of this.projects) {
-      const read = readPlaces(projectPath)
-      if (!read.ok) continue
-      const settings = readSettings(projectPath)
-      for (const [id, entry] of Object.entries(read.value.sessions)) {
-        if (held.has(id) || !entry.token || entry.ignored) continue
-        const used = Date.parse(entry.lastActive ?? entry.added)
-        /* Used longer ago, and asking the person something: listed for their answer alone (`deliveryOf`). */
-        if (!Number.isFinite(used) || (used < since && !entry.decision)) continue
-        const at = placeEntryFor(read.value, id)
-        if (!at) continue
-        if (used < since) this.answersOnly.add(entry.token)
-        this.asleep.set(id, { projectPath, place: placeOf(at) })
-        out.push({
-          key: id,
-          token: entry.token,
-          own: true,
-          /* A job waiting at its prompt on the question it asked is typed into once per question (#694, the kit's `answer-wake`). */
-          state: this.wakes.state(id, entry.token, entry.decision?.at ?? null, this.unviewed.get(id)),
-          wake: settings.wakeOnMessages,
-          act: settings.actOnMessages,
-        })
-      }
-    }
-    return out
-  }
-
-  /** The run that holds a session now, by its id or the id it was opened as. */
-  /**
-   * Whether the person pressed a key in the last `TYPING_QUIET_MS` that did not send a line (#751): a message
-   * or a reminder waits for them to stop, even when the line is empty for a moment. Not Compact and Clear,
-   * which are the person's own press.
-   */
-  private typedLately(run: Run): boolean {
-    return !run.prompt.sent && run.typedAt > 0 && this.now() - run.typedAt < TYPING_QUIET_MS
-  }
-
-  /** Where a run stands for something Kehikot types into it: `standing`, and `typing` while the person typed a moment ago (`typedLately`). */
-  private deliveryState(run: Run): DeliveryState {
-    const state = this.standing(run).state
-    return (state === 'idle' || state === 'busy') && this.typedLately(run) ? 'typing' : state
-  }
-
-  /**
-   * Type Kehikot's own line at the prompt and submit it (#751): `text`, then `submit` `ENTER_AFTER` later. The
-   * person's keys that come meanwhile are held (`holding`), and handed on `HELD_AFTER` after the submit key, so
-   * they begin a line of their own and none of them is sent inside this one. The caller has checked that
-   * nothing is at the prompt.
-   */
-  private typeAtPrompt(run: Run, text: string, submit = '\r'): void {
-    run.holding = []
-    run.pty.write(text)
-    setTimeout(() => {
-      if (run.ended) {
-        run.holding = null
-        return
-      }
-      run.pty.write(submit)
-      setTimeout(() => this.release(run), HELD_AFTER).unref?.()
-    }, ENTER_AFTER).unref?.()
-  }
-
-  /** Hand on the person's keys held while Kehikot typed (`typeAtPrompt`), in order, as if they came now. */
-  private release(run: Run): void {
-    const held = run.holding ?? []
-    run.holding = null
-    if (run.ended) return
-    for (const data of held) this.type(run, data)
-  }
-
-  private runOf(key: string): Run | null {
-    for (const run of this.runs.values()) if (run.what === 'session' && !run.ended && (run.settled === key || run.id === key)) return run
-    return null
-  }
-
-  /**
-   * Type messages (`typedMessages`: Kehikot's frame around each sender's words) into a session's
-   * prompt as one bracketed paste and send it, through the pty the person's keys go to, exactly as
-   * Compact and Clear are typed. Only at its prompt: OpenCode's Enter during a turn would steer the
-   * message into it, and a message never steers a turn. Never into a question on screen or text the
-   * person has not sent. False when it cannot be now.
-   */
-  deliver(key: string, text: string, messages: readonly AgentMessage[] = []): boolean {
-    const run = this.runOf(key)
-    if (run && !this.canDeliver(run)) return false
-    if (!run || run.rested) return false
-    const state = this.deliveryState(run)
-    if (state !== 'idle') return false
-    if (!text.trim()) return false
-    const now = this.now()
-    run.prompt = { chars: 0, sentAt: now + ENTER_AFTER }
-    run.stirredAt = now
-    run.reminder.typed(now)
-    this.typeAtPrompt(run, pasted(text))
-    /* A reply the person sent from the Inbox answers it; a module's or another session's note does not. */
-    const session = run.settled
-    if (session && messages.some(one => one.answerItem)) this.resolve(run.projectPath, session, entry => inboxDecisions(entry, session, messages, now))
-    this.log(`opencode: a message came for ${run.settled ?? run.id}, ${state === 'idle' ? 'idle at its prompt' : 'working'}; typed into it`)
-    return true
-  }
-
-  /**
-   * The reminder after a stall (protocol 2.56.0): for each session this process started and holds
-   * the terminal of, when `shouldRemind` says so — the person's "Remind the agent to say how its turn
-   * ended" and "Messages wake an idle session" on, its turn ended undeclared a while ago, idle at its
-   * prompt, nothing typed or sent by the person since, at most once a turn and never twice without
-   * their prompt between — type `TURN_REMINDER` at its prompt, one bracketed paste and Enter, the way
-   * a message is. Called on a clock (`REMIND_EVERY`). Returns how many were reminded.
-   */
-  remindStalls(): number {
-    let reminded = 0
-    for (const run of this.runs.values()) {
-      if (run.what !== 'session' || run.ended || run.rested || run.switchedTo) continue
-      const settings = readSettings(run.projectPath)
-      const state = this.deliveryState(run)
-      const own = run.token !== null && (run.joined === null || run.owned)
-      const decided = run.reminder.decide(this.now(), { on: settings.remindTurnEnd, wake: settings.wakeOnMessages, own, state })
-      if (!decided.remind) continue
-      const now = this.now()
-      run.prompt = { chars: 0, sentAt: now + ENTER_AFTER }
-      run.stirredAt = now
-      run.reminder.reminded(now)
-      this.typeAtPrompt(run, pasted(TURN_REMINDER))
-      this.log(`opencode: ${run.settled ?? run.id} stopped without saying how its turn ended; reminded once — ${decided.why}`)
-      reminded += 1
-    }
-    return reminded
-  }
-
-  /**
-   * Resume an asleep session for a message (protocol 2.48.0), the way a place resumes one: opened
-   * here with no viewer, and the messages typed in as its first prompt once it is at its prompt.
-   * Never one open in another process (`start` refuses it).
-   */
-  async resumeFor(key: string, text: string, messages: readonly AgentMessage[] = []): Promise<boolean> {
-    const where = this.asleep.get(key)
-    if (!where || this.runOf(key)) return false
-    const run = await this.start(where.projectPath, key, {
-      what: 'session',
-      projectPath: where.projectPath,
-      projectId: projectIdAt(where.projectPath),
-      place: where.place,
-      session: key,
-      unwatched: true,
-      cols: 120,
-      rows: 40,
-    })
-    if ('code' in run) {
-      this.log(`opencode: a message came for ${key}, which could not be resumed — ${run.why}`)
-      return false
-    }
-    this.log(`opencode: a message came for ${key}, asleep; resumed, and it is typed in at its prompt`)
-    /* Woken for the question it keeps open: not again for the same one (#694). */
-    this.wakes.woke(key)
-    const until = this.now() + RESUME_READY_MS
-    while (!run.ended && this.now() < until) {
-      if (this.standing(run).state === 'idle') return this.deliver(run.settled ?? run.id, text, messages)
-      await new Promise((done) => setTimeout(done, 500))
-    }
-    return false
+  deliver(key: string, text: string, messages?: readonly AgentMessage[]) {
+    return this.terminalDelivery.deliver(key, text, messages)
   }
 
   /** The titles of the tasks started here, by conversation (`entitle`). */
@@ -2874,7 +2913,7 @@ export class Runs {
     /* The host reads a session's messages by its place: none, and nothing is ever delivered. */
     if (!this.placeOf(token, projectPath)) return 'unreachable'
     const wake = readSettings(projectPath).wakeOnMessages
-    const run = this.runOf(id)
+    const run = this.terminalDelivery.runOf(id)
     const here = run !== null && run.token !== null && (run.joined === null || run.owned)
     if (!here) return wake ? 'elsewhere' : 'elsewhere-waits'
     if (!wake) return 'waits'
@@ -3487,7 +3526,7 @@ export function keptProjects(runs: Pick<Runs, 'know'>, options: Partial<Omit<Kno
  * safety. `sessions` is the runs' own list; the conformance test hands it one session to watch the loop idle.
  */
 export function deliveryOf(runs: Runs, log: (line: string) => void = () => {}, sessions: () => DeliverySession[] = () => runs.deliverySessions(), ask: typeof askHost = askHost) {
-  return sharedDelivery(ID, runs, log, sessions, ask)
+  return sharedDelivery(ID, runs.terminalDelivery, log, sessions, ask)
 }
 
 export function theRuns(log: (line: string) => void = () => {}): Runs {
