@@ -1,3 +1,6 @@
+import { type Context as MeterContext, meterWords, costSaid, type Compaction, type Usage, windowFor, gaugeContext } from 'kehikot-agent-kit/record/meter'
+export { tokensSaid, costSaid, type Compaction, type Usage, windowFor, percentOf } from 'kehikot-agent-kit/record/meter'
+
 /**
  * How full a conversation's context window is, what it has cost, and what model it runs —
  * without anybody typing anything into it.
@@ -29,12 +32,6 @@
  *  - **The cost of a subscription plan**: OpenCode writes 0 for a model it has no price for.
  */
 
-/** The window a session runs with: what OpenCode said, else what it said last; never a guess from the model. */
-export function windowFor(said: number | null): { window: number; sure: boolean } {
-  if (said !== null && Number.isFinite(said) && said > 0) return { window: said, sure: true }
-  return { window: 0, sure: false }
-}
-
 /**
  * Where OpenCode compacts by itself, in tokens — what the plugin said (`usable` in OpenCode's
  * overflow.ts), else the window less 20 000, OpenCode's own buffer — and where this module starts
@@ -43,24 +40,6 @@ export function windowFor(said: number | null): { window: number; sure: boolean 
 export function thresholds(window: number, said: number | null = null): { compactAt: number; warnAt: number; effective: number } {
   const compactAt = said !== null && said > 0 && said <= window ? said : Math.max(0, window - 20_000)
   return { compactAt, warnAt: Math.max(0, compactAt - Math.round(window * 0.1)), effective: window }
-}
-
-export const percentOf = (tokens: number, window: number): number => (window > 0 ? Math.min(100, Math.max(0, Math.round((tokens / window) * 100))) : 0)
-
-/** One answer's own numbers. `input` is what was sent new, `cacheRead` and `cacheWrite` what the prompt cache read and wrote. */
-export interface Usage {
-  input: number
-  cacheRead: number
-  cacheWrite: number
-  output: number
-}
-
-export interface Compaction {
-  at: number | null
-  /** `manual` (`/compact`, pressed or typed) or `auto` (OpenCode, when the window was full). */
-  trigger: string
-  before: number | null
-  after: number | null
 }
 
 /** What the plugin said of one answer (`Usage`), checked. */
@@ -183,83 +162,36 @@ export function modelName(id: string): string {
 }
 
 /** A session's context, whole: what the page draws, the list's rows carry and the MCP tool says. */
-export interface Context {
-  /** The tokens in the window now, or null when nothing has been answered in this process yet. */
-  tokens: number | null
-  window: number
-  /** Whether OpenCode itself said the window (the model's `limit.context`). */
-  windowSure: boolean
-  percent: number | null
-  compactAt: number
-  warnAt: number
-  effective: number
-  soon: boolean
-  model: { id: string; name: string } | null
-  /** What the conversation cost, as OpenCode priced it; `live` while it runs here. Null when nothing was priced. */
-  cost: { usd: number; live: boolean } | null
-  compacted: { times: number; last: Compaction } | null
-  /** A compaction is the last thing heard: the figure is the one before it. */
-  afterCompact: boolean
-  split: Usage | null
-  from: 'plugin'
-  at: number | null
-}
+export type Context = MeterContext<'plugin'>
 
 /** What is shown for a session, from its gauge and the cost its record holds. Null when nothing says anything yet. */
 export function contextOf(gauge: Gauge | null, recordCost: number | null = null, live = true): Context | null {
   if (!gauge && recordCost === null) return null
   const g = gauge ?? emptyGauge()
-  const { window, sure } = windowFor(g.window)
-  if (g.tokens === null && !g.model && !g.compactions && recordCost === null) return null
-  const { compactAt, warnAt, effective } = thresholds(window, g.compactAt)
-  const tokens = g.tokens
+  const context = gaugeContext(
+    { ...g, personTurn: false, costSince: false },
+    'plugin',
+    window => thresholds(window, g.compactAt),
+    modelName,
+  )
+  if (!context && recordCost === null) return null
   const usd = recordCost !== null && recordCost > 0 ? recordCost : g.cost
+  // A session can have a recorded cost before the plugin has reported any usage.
+  const { window, sure } = windowFor(g.window)
   return {
-    tokens,
-    window,
-    windowSure: sure,
-    percent: tokens === null || window === 0 ? null : percentOf(tokens, window),
-    compactAt,
-    warnAt,
-    effective,
-    soon: tokens !== null && window > 0 && tokens >= warnAt,
-    model: g.model ? { id: g.model, name: modelName(g.model) } : null,
+    ...(context ?? {
+      tokens: null, window, windowSure: sure, percent: null, ...thresholds(window, g.compactAt),
+      soon: false, model: null, compacted: null, split: g.usage, from: 'plugin', at: g.usageAt,
+    }),
     cost: usd !== null && usd > 0 ? { usd, live } : null,
-    compacted: g.compactions && g.last ? { times: g.compactions, last: g.last } : null,
     afterCompact: g.compactedSince,
-    split: g.usage,
-    from: 'plugin',
-    at: g.usageAt,
   }
 }
 
-/** A number of tokens as a person reads it: 823, 12k, 182k, 1.0M. */
-export function tokensSaid(tokens: number): string {
-  if (tokens < 1_000) return String(tokens)
-  if (tokens < 999_500) return `${Math.round(tokens / 1_000)}k`
-  return `${(tokens / 1_000_000).toFixed(1)}M`
-}
-
-/** Dollars as a person reads them. */
-export function costSaid(usd: number): string {
-  return usd >= 100 ? `$${Math.round(usd)}` : `$${usd.toFixed(2)}`
-}
-
-/**
- * A context in words: the share (`41%`), the line beside a meter (`82k of 200k · 41%`), and the
- * warning, in words and never by colour alone (`82% — compacts soon`).
- */
-export function contextWords(context: Context): { percent: string; line: string; warning: string | null; title: string } {
-  const pct = context.percent === null ? '—' : `${context.percent}%`
-  const about = context.afterCompact ? 'about ' : ''
-  const line = context.tokens === null ? 'nothing answered here yet' : context.window ? `${about}${tokensSaid(context.tokens)} of ${tokensSaid(context.window)} · ${pct}` : `${about}${tokensSaid(context.tokens)}`
-  const warning = context.soon ? (context.tokens !== null && context.tokens >= context.compactAt ? `${pct} — compacting` : `${pct} — compacts soon`) : null
-  const parts = [
-    context.tokens === null ? 'Context: nothing answered in this conversation since it was opened here' : `Context: ${about}${context.tokens.toLocaleString('en-US')} of ${context.window.toLocaleString('en-US')} tokens (${pct})`,
-    context.window ? `compacts by itself at about ${percentOf(context.compactAt, context.window)}%` : '',
-    context.model ? context.model.name : '',
-    context.cost ? costSaid(context.cost.usd) : '',
-    context.compacted ? `compacted ${context.compacted.times === 1 ? 'once' : `${context.compacted.times} times`}` : '',
-  ]
-  return { percent: pct, line, warning, title: parts.filter(Boolean).join(' · ') }
+export function contextWords(context: Context) {
+  return meterWords(context, {
+    empty: 'nothing answered here yet',
+    emptyTitle: 'nothing answered in this conversation since it was opened here',
+    cost: context.cost ? costSaid(context.cost.usd) : '',
+  })
 }

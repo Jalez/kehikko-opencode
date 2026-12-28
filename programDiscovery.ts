@@ -1,9 +1,9 @@
+import { capabilityCache, helpProbe, machinePath, runnable, sessionEnvironment, npmDiscovery, packagePaths } from 'kehikot-agent-kit/record/program-discovery'
 import { execFile, execFileSync } from 'node:child_process'
-import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
-import { askedHosts, LAUNCH_SECRET_ENV, launchKeyOf, personEnv } from 'kehikot-module-protocol/serve'
-import { type Found, type Able } from './programTypes.ts'
+import { dirname, join } from 'node:path'
+import { type Able } from './programTypes.ts'
 
 /* ------------------------------------------------------------------------ *
  * OpenCode
@@ -48,7 +48,7 @@ export function databaseFile(env: NodeJS.ProcessEnv = process.env): string {
  */
 function onThisMachine(env: NodeJS.ProcessEnv, path: string): string {
   const root = env.KEHIKOT_OPENCODE_ROOT ?? process.env.KEHIKOT_OPENCODE_ROOT
-  return root ? join(root, path) : path
+  return machinePath(root, path)
 }
 
 function usualDirs(env: NodeJS.ProcessEnv): string[] {
@@ -64,30 +64,9 @@ function usualDirs(env: NodeJS.ProcessEnv): string[] {
 }
 
 /** PATH with the usual places added after it, so `curl`, `bash` and `brew` are found under the desktop app's thin one. */
-export function installPath(env: NodeJS.ProcessEnv): string {
-  const dirs = [...(env.PATH ?? '').split(delimiter).filter(Boolean), ...toolDirs(env), '/usr/bin', '/bin']
-  return [...new Set(dirs)].join(delimiter)
-}
+export const { installPath, toolDirs } = packagePaths('KEHIKOT_OPENCODE_TOOL_DIRS', onThisMachine)
 
-/**
- * Where `brew` and `npm` usually are: Homebrew's two prefixes. `KEHIKOT_OPENCODE_TOOL_DIRS` (a
- * PATH-style list, empty for none) replaces them, which is how a test keeps this machine's real
- * Homebrew and npm out of what it checks.
- */
-export function toolDirs(env: NodeJS.ProcessEnv): string[] {
-  const said = env.KEHIKOT_OPENCODE_TOOL_DIRS
-  return said === undefined ? [onThisMachine(env, '/opt/homebrew/bin'), onThisMachine(env, '/usr/local/bin')] : said.split(delimiter).filter(Boolean)
-}
-
-export function runnable(file: string): boolean {
-  try {
-    if (!statSync(file).isFile()) return false
-    accessSync(file, constants.X_OK)
-    return true
-  } catch {
-    return false
-  }
-}
+export { runnable }
 
 /**
  * The native binary behind an npm launcher, when `file` is one.
@@ -129,53 +108,10 @@ export function nativeOf(file: string): string {
 }
 
 /** npm's global prefix as `npm prefix -g` says it, asked at most every few seconds; null when npm cannot say. */
-const prefixes = new Map<string, { at: number; prefix: string | null }>()
-const PREFIX_FOR = 5_000
-
-export function npmPrefix(env: NodeJS.ProcessEnv = process.env): string | null {
-  const key = `${home(env)}\0${env.PATH ?? ''}`
-  const known = prefixes.get(key)
-  if (known && Date.now() - known.at < PREFIX_FOR) return known.prefix
-  let prefix: string | null = null
-  try {
-    const said = execFileSync('npm', ['prefix', '-g'], {
-      /* npm is a Node script: the person's `node`, not Bun's shim of the host. */
-      env: { ...personEnv(env), PATH: installPath(personEnv(env)) },
-      timeout: 3000,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim()
-    prefix = said.startsWith('/') ? said : null
-  } catch {
-    prefix = null
-  }
-  prefixes.set(key, { at: Date.now(), prefix })
-  return prefix
-}
-
-export function find(env: NodeJS.ProcessEnv = process.env): Found {
-  const looked: string[] = []
-  const usual = usualDirs(env)
-  const dirs = [...(env.PATH ?? '').split(delimiter).filter(Boolean), ...usual]
-  for (const dir of dirs) {
-    if (looked.includes(dir)) continue
-    looked.push(dir)
-    const file = join(dir, BINARY)
-    if (runnable(file)) return { file: nativeOf(file), looked, usual }
-  }
-  /* Last, because it costs a process: where npm itself puts a global install. */
-  const prefix = npmPrefix(env)
-  if (prefix) {
-    const dir = join(prefix, 'bin')
-    if (!looked.includes(dir)) {
-      looked.push(dir)
-      usual.push(dir)
-      const file = join(dir, BINARY)
-      if (runnable(file)) return { file: nativeOf(file), looked, usual }
-    }
-  }
-  return { file: null, looked, usual }
-}
+export const { npmPrefix, find } = npmDiscovery(
+  BINARY, usualDirs, nativeOf, home, installPath,
+  (args, options) => execFileSync('npm', args, options), () => process.env,
+)
 
 /**
  * The option a resumed session needs, checked against `opencode --help` (yargs, v1.19.5), not
@@ -205,20 +141,13 @@ const CONFIG_DIR_FROM: [number, number, number] = [1, 0, 0]
 /** Plugin tools whose arguments are plain JSON Schema (`legacyJsonSchema`), from 1.14.49 (#27451). */
 const TOOLS_FROM: [number, number, number] = [1, 14, 49]
 
-const able = new Map<string, Able>()
+const capabilities = capabilityCache<Able>()
 
 /**
  * What the program prints for a command that only answers, read through a real pipe, whole.
  * Standard input closed; `''` for anything that went wrong.
  */
-function answered(file: string, args: readonly string[], env?: NodeJS.ProcessEnv, more: { cwd?: string; timeout?: number } = {}): Promise<string> {
-  return new Promise((done) => {
-    const child = execFile('/bin/sh', ['-c', '"$0" "$@" </dev/null 2>&1 | /bin/cat', file, ...args], { timeout: more.timeout ?? 8000, maxBuffer: 16 * 1024 * 1024, ...(env ? { env } : {}), ...(more.cwd ? { cwd: more.cwd } : {}) }, (error, stdout) =>
-      done(error ? '' : String(stdout ?? '')),
-    )
-    child.on('error', () => done(''))
-  })
-}
+const answered = helpProbe((args, options, done) => execFile('/bin/sh', args, options, done), true)
 
 /**
  * Whether this copy has what is used, asked once per binary per build. A copy whose help cannot be
@@ -226,13 +155,7 @@ function answered(file: string, args: readonly string[], env?: NodeJS.ProcessEnv
  * `--version` and `--help` start no session and call no provider.
  */
 export async function supports(file: string): Promise<Able> {
-  let stamp = file
-  try {
-    stamp = `${file}@${statSync(file).mtimeMs}`
-  } catch {
-    /* Gone between being found and being asked. */
-  }
-  const known = able.get(stamp)
+  const { known, remember } = capabilities(file)
   if (known) return known
   const env = environment()
   const [said, help] = await Promise.all([answered(file, ['--version'], env), answered(file, ['--help'], env)])
@@ -256,7 +179,7 @@ export async function supports(file: string): Promise<Able> {
       reads: configures && /--agent\b/.test(help),
     }
   }
-  able.set(stamp, out)
+  remember(out)
   return out
 }
 
@@ -285,12 +208,5 @@ const NESTED = [
  * `bun` or `node` it calls.
  */
 export function environment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const out: NodeJS.ProcessEnv = personEnv(env)
-  for (const name of NESTED) delete out[name]
-  /* The launch key, for the session's hook scripts and env-var door configs: the one this module was started
-     with, else the host's (`launchKeyOf`, as `launchKey` in doorConfig.ts), so a session started before the host
-     asks for it still carries it once it does. None from a host that keeps none. */
-  const key = launchKeyOf(askedHosts(env)[0], env)
-  if (key) out[LAUNCH_SECRET_ENV] = key
-  return out
+  return sessionEnvironment(env, NESTED)
 }

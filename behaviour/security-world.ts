@@ -1,22 +1,21 @@
+import { SecurityFixtureWorld, sessionDoor } from 'kehikot-agent-kit/behaviour/security-steps'
+import { fixtureModule } from './repositories.ts'
 import { Database } from 'bun:sqlite'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { HOST_CALLER, SERVICE_CALLER_HEADER, SERVICE_PASS_HEADER, placedGuardsSchema } from 'kehikot-module-protocol'
 import { doorUrl, doorsFetch, mintLaunchSecret } from 'kehikot-module-protocol/serve'
 import { AgentBench } from 'kehikot-module-protocol/testing'
 
 import { BRING_PATH, FIND_PATH } from '../adopt.ts'
 import { guard, type GuardNeeds } from '../context.ts'
-import { freshToken, type SessionDoor } from '../doorConfig.ts'
+import { type SessionDoor } from '../doorConfig.ts'
 import { BUILD, HOST_DOOR, MANIFEST, MOST_READ, TICKET, answer, ours, stream } from '../doors.ts'
-import { here, type HereNeeds } from '../here.ts'
+import { here } from '../here.ts'
 import { Runs, headless } from '../live.ts'
 import { ID } from '../manifest.ts'
-import { placeKey } from '../place.ts'
 import { PROGRAM, databaseFile, type Active, type Program } from '../program.ts'
-import { assign, homeOf, readPlaces, tokenFor, type NamedPlace } from '../record.ts'
+import { assign, homeOf, readPlaces } from '../record.ts'
 import { removeKit, sessionKit } from '../skills.ts'
 // @ts-expect-error -- the plugin is plain JavaScript, as OpenCode loads it; it has no types.
 import { KehikotPlugin } from '../plugin/opencode/kehikot.js'
@@ -37,54 +36,34 @@ import { KehikotPlugin } from '../plugin/opencode/kehikot.js'
 
 const KEHIKKO = { key: 'k1a2b3c4' }
 const MODULE_ORIGIN = 'http://127.0.0.1:8010'
-const HOST_ORIGIN = 'http://127.0.0.1:4170'
-
-/** The guard a module like Worktrees places on a kehikko (protocol 2.78.0): no edit in a main checkout. */
-const WORKTREES_GUARD = (why: string) =>
-  placedGuardsSchema.parse([{ module: 'kehikot.worktrees', name: 'Worktrees', guard: { id: 'main-checkout', tool: 'edit', match: { checkouts: ['main'] }, action: 'deny', why } }])
-
-const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.invalid', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.invalid' }
-function git(cwd: string, ...args: string[]): void {
-  const done = Bun.spawnSync(['git', ...args], { cwd, env: GIT_ENV })
-  if (done.exitCode !== 0) throw new Error(`git ${args.join(' ')}: ${done.stderr.toString()}`)
-}
 
 /** A module this world does not run answers nothing: no skills are read from one. */
 const nothingThere = (async () => new Response('not here', { status: 404 })) as unknown as typeof fetch
 
-export interface Said {
-  status: number
-  text: string
-}
-
-export class SecurityWorld {
-  readonly project: string
-  private readonly made: string[] = []
+export class SecurityWorld extends SecurityFixtureWorld {
   private readonly kits: string[] = []
-  private readonly undo: (() => unknown)[] = []
-  private readonly ids = new Map<string, string>()
-  private readonly keys = new Map<string, string>()
-  private readonly running: Active[] = []
+  protected readonly running: Active[] = []
   private readonly program: Program
-  private readonly runs: Runs
-  private bench: AgentBench | null = null
-  private secret: string | null = null
-  private n = 0
+  protected readonly runs: Runs
   /** Every world has its own ids: the scratch database outlives a scenario. */
   private readonly tag = `s${Math.random().toString(36).slice(2, 12).padEnd(10, '0')}`
-  /** What the last ask was answered. */
-  said: Said | null = null
   /** The doors file the module wrote for a conversation. */
   doorsFile: string | null = null
-  /** The guards Kehikot says are placed on the conversation's kehikko. */
-  private guards: ReturnType<typeof WORKTREES_GUARD> = []
-  /** The project's worktrees, by name. */
-  private readonly worktrees = new Map<string, string>()
+
   /** The session folder the module wrote for a conversation it started, by title: what its plugin reads. */
   private readonly sessionFolders = new Map<string, string>()
 
   constructor() {
-    this.project = this.dir('project')
+    super({
+      folders: fixtureModule.folders('security'),
+      before: (request, url) => HOST_DOOR(request, { url } as never),
+      here: (id, holds) => here(id, '', this.placement(holds, this.program, this.runs)),
+      doorsFetch, routes: { stream, build: BUILD, page: { title: 'OpenCode', ticket: TICKET }, maxBodyBytes: MOST_READ, ours },
+      ...fixtureModule.security, guardModule: 'kehikot.worktrees', otherModule: 'kehikot.queue',
+      bench: AgentBench, manifest: MANIFEST, answer,
+      module: ID, origin: MODULE_ORIGIN, kehikko: KEHIKKO, env: process.env, secretName: 'KEHIKOT_LAUNCH_SECRET',
+      mintLaunchSecret, join, assign,
+    })
     const running = this.running
     /* OpenCode that can be asked what runs (`ps`, the `--session` it was started on): what it lists is all `/kehikot-here` believes. */
     this.program = {
@@ -96,23 +75,13 @@ export class SecurityWorld {
     this.runs = new Runs({ program: this.program, spawn: () => { throw new Error('nothing is started here') }, screen: headless, every: null, watchEvery: null })
   }
 
-  private dir(what: string): string {
-    const one = realpathSync(mkdtempSync(join(tmpdir(), `kehikko-opencode-security-${what}-`)))
-    this.made.push(one)
-    return one
-  }
-
-  private place(space: string): NamedPlace {
-    return { epic: space.toLowerCase(), parts: [], kehikko: KEHIKKO, kehikkoName: 'Development' }
-  }
-
   private nextId(): string {
     this.n += 1
     return `ses_${this.tag}${String(this.n).padStart(4, '0')}`
   }
 
   /** A conversation of the project's, with its record in OpenCode's database: it has been spoken to. */
-  private conversation(title: string): string {
+  protected conversation(title: string): string {
     const id = this.nextId()
     this.ids.set(title, id)
     const file = databaseFile()
@@ -131,50 +100,12 @@ export class SecurityWorld {
     return id
   }
 
-  id(title: string): string {
-    const id = this.ids.get(title)
-    if (!id) throw new Error(`no conversation is called ${JSON.stringify(title)} here`)
-    return id
-  }
-
-  /** The stand-in Kehikot, the only host the module can reach while the scenario runs. */
-  private async host(): Promise<AgentBench> {
-    if (this.bench) return this.bench
-    const door = (method: string, path: string, query: URLSearchParams, body: Record<string, unknown> | null) => answer(method, path, query, body, null)
-    this.bench = await AgentBench.open({ manifest: MANIFEST, door, project: this.project } as never)
-    return this.bench
-  }
-
   // ------------------------------------------------------------------ the launch key
 
-  kehikotStartsWithKey(): void {
-    this.secret = mintLaunchSecret()
-    const had = process.env.KEHIKOT_LAUNCH_SECRET
-    process.env.KEHIKOT_LAUNCH_SECRET = this.secret
-    this.undo.push(() => {
-      if (had === undefined) delete process.env.KEHIKOT_LAUNCH_SECRET
-      else process.env.KEHIKOT_LAUNCH_SECRET = had
-    })
-  }
-
-  /** A request to the module's server, mounted as `serve.ts` mounts it: the host's services first, then the doors. */
-  private async server(request: Request): Promise<Response> {
-    const url = new URL(request.url)
-    const before = await HOST_DOOR(request.clone(), { url } as never)
-    if (before) return before
-    const doors = doorsFetch({ manifest: MANIFEST, answer, stream, build: BUILD, page: { title: 'OpenCode', ticket: TICKET }, maxBodyBytes: MOST_READ, ours })
-    return (await doors(request)) ?? new Response('not found', { status: 404 })
-  }
-
-  async asksForTools(withKey: boolean): Promise<void> {
-    const headers: Record<string, string> = { 'content-type': 'application/json', ...(withKey && this.secret ? { authorization: `Bearer ${this.secret}` } : {}) }
-    const response = await this.server(new Request(new URL('/mcp', MODULE_ORIGIN), { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) }))
-    this.said = { status: response.status, text: await response.text() }
-  }
 
   /** The doors Kehikot hands a conversation, as the module writes them into the session's own folder (`opencode.json`). */
   async writesDoors(): Promise<void> {
-    const doors: SessionDoor[] = [{ module: 'kehikot.notes', name: 'notes', url: doorUrl(HOST_ORIGIN, 'kehikot.notes', 't'.repeat(22)), transport: 'http' }]
+    const doors: SessionDoor[] = [sessionDoor('kehikot.notes', 'notes', doorUrl)]
     const kit = await sessionKit(doors, { base: this.dir('config'), fetch: nothingThere, timeoutMs: 200 })
     this.kits.push(kit.dir)
     this.doorsFile = join(kit.dir, 'opencode.json')
@@ -204,12 +135,6 @@ export class SecurityWorld {
     this.conversation(title)
   }
 
-  placedIn(title: string, space: string): void {
-    const id = this.conversation(title)
-    const written = assign(this.project, this.place(space), id, { own: true })
-    if (!written.ok) throw new Error(written.error)
-  }
-
   private async hostDoor(path: string, body: unknown, headers: Record<string, string>): Promise<void> {
     const url = new URL(path, MODULE_ORIGIN)
     const response = await HOST_DOOR(new Request(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }), { url } as never)
@@ -218,132 +143,38 @@ export class SecurityWorld {
 
   /** `bring` through the module's door: `as` is who calls, and with what pass. */
   async brings(title: string, space: string, as: 'nobody' | 'another module' | 'an unminted pass' | 'Kehikot'): Promise<void> {
-    const host = await this.host()
-    const headers: Record<string, string> = {}
-    if (as === 'another module') Object.assign(headers, { [SERVICE_CALLER_HEADER]: 'kehikot.queue', [SERVICE_PASS_HEADER]: host.host.mintPass() })
-    if (as === 'an unminted pass') Object.assign(headers, { [SERVICE_CALLER_HEADER]: HOST_CALLER, [SERVICE_PASS_HEADER]: 'q'.repeat(40) })
-    if (as === 'Kehikot') Object.assign(headers, { [SERVICE_CALLER_HEADER]: HOST_CALLER, [SERVICE_PASS_HEADER]: host.host.mintPass() })
+    const headers = await this.headers(as)
     const to = { epic: space.toLowerCase(), parts: [], kehikko: KEHIKKO.key }
     await this.hostDoor(BRING_PATH, { project: this.project, session: this.id(title), to, from: null }, headers)
   }
 
   async finds(as: 'nobody' | 'Kehikot'): Promise<void> {
-    const host = await this.host()
-    const headers: Record<string, string> = as === 'Kehikot' ? { [SERVICE_CALLER_HEADER]: HOST_CALLER, [SERVICE_PASS_HEADER]: host.host.mintPass() } : {}
+    const headers = await this.headers(as)
     await this.hostDoor(FIND_PATH, { project: this.project, refs: ['#9'] }, headers)
   }
 
   filedUnder(title: string): string | null {
-    if (!existsSync(join(this.project, '.kehikot'))) return null
-    const read = readPlaces(this.project)
-    if (!read.ok) throw new Error(read.error)
-    const home = homeOf(read.value, this.id(title))
-    if (home === null) return null
-    for (const space of ['Auth', 'Docs', 'Billing']) if (placeKey(this.place(space)) === home) return space
-    return home
+    return this.filed(title, existsSync, readPlaces, homeOf)
   }
 
   // ------------------------------------------------------------------ /kehikot-here
-
-  private hereNeeds(holds: boolean): HereNeeds {
-    return {
-      program: this.program,
-      showingIn: (path) => this.runs.showingIn(path),
-      knownProjects: () => [this.project],
-      hostHas: async (folder) => holds && folder === this.project,
-      told: (path, assigned) => this.runs.told(path, assigned),
-    }
-  }
 
   /** A conversation id nothing has seen: OpenCode does not list it, and no project has its record. */
   stranger(title: string): void {
     this.ids.set(title, this.nextId())
   }
 
-  /** The person has `space` on screen in an OpenCode container. */
-  onScreen(space: string): void {
-    const page = `page-${++this.n}-security`
-    this.runs.feeds(page)
-    this.runs.show(page, { projectPath: this.project, key: placeKey(this.place(space)), place: this.place(space), onScreen: true })
-  }
 
-  /** A conversation an `opencode` process was started on now, in the project's folder. */
-  runsIn(title: string): void {
-    const id = this.conversation(title)
-    this.running.push({ session: id, kind: 'interactive', called: 'interactive', handle: null, pid: 4000 + this.n, cwd: this.project, startedAt: 1, name: title })
-  }
-
-  /**
-   * `/kehikot-here` typed in it: what the plugin's `kehikot_here` posts to `/api/here`, without its run's secret (a
-   * conversation this process holds no terminal of). `holds` is whether Kehikot holds the folder as a project.
-   */
-  async typesHere(title: string, holds = true): Promise<void> {
-    this.said = { status: 200, text: await here(this.id(title), '', this.hereNeeds(holds)) }
-  }
-
-  // ------------------------------------------------------------------ messaging
-
-  /** A conversation the module launched at the space: its key is on its own door's URL, and issued to Kehikot. */
-  async launchedIn(title: string, space: string): Promise<void> {
-    const host = await this.host()
-    const id = this.conversation(title)
-    const written = assign(this.project, this.place(space), id, { own: false })
-    if (!written.ok) throw new Error(written.error)
-    const token = tokenFor(this.project, id, freshToken)
-    if (!token) throw new Error('no key was given')
-    host.host.issued.set(token, { module: ID, project: this.project })
-    this.keys.set(title, token)
-  }
-
-  /** `send_message` through its own door, giving `other`'s key as `placeToken`. */
-  async sendsWithKeyOf(title: string, other: string): Promise<void> {
-    const host = await this.host()
-    await host.call(this.keys.get(title)!, 'send_message', { body: 'hello', placeToken: this.keys.get(other)! })
-    this.said = { status: host.answer?.isError ? 400 : 200, text: host.answer?.text ?? '' }
-  }
-
-  sentAs(): string | null {
-    const sends = this.bench?.host.asked.filter((one) => one.method === 'messages.send') ?? []
-    const token = sends.at(-1)?.params.token
-    for (const [title, key] of this.keys) if (key === token) return title
-    return token === undefined ? null : String(token)
-  }
 
   // ------------------------------------------------------------------ edit guards
 
-  /** The project is a git repository on main, with a linked worktree beside it. */
-  repository(worktree: string): void {
-    git(this.project, 'init', '-q', '-b', 'main')
-    git(this.project, 'commit', '-q', '--allow-empty', '-m', 'start')
-    const folder = join(this.dir('worktrees'), worktree)
-    git(this.project, 'worktree', 'add', '-q', '-b', worktree, folder)
-    this.worktrees.set(worktree, realpathSync(folder))
-  }
-
-  guardedBy(why: string): void {
-    this.guards = WORKTREES_GUARD(why)
-  }
-
   /** A conversation the module started at the space: its token, and the session folder the module writes for it (`sessionKit`). */
   async startedIn(title: string, space: string): Promise<void> {
-    const id = this.conversation(title)
-    const written = assign(this.project, this.place(space), id, { own: true })
-    if (!written.ok) throw new Error(written.error)
-    const token = tokenFor(this.project, id, freshToken)
-    if (!token) throw new Error('no token was given')
-    this.keys.set(title, token)
+    super.startedIn(title, space)
+    const token = this.keys.get(title)!
     const kit = await sessionKit([], { base: this.dir('config'), fetch: nothingThere, timeoutMs: 200, token })
     this.kits.push(kit.dir)
     this.sessionFolders.set(title, kit.dir)
-  }
-
-  /** Where a file is: in the main checkout, in a worktree, or outside any checkout. */
-  private fileIn(where: string, file: string): string {
-    if (where === 'the main checkout') return join(this.project, file)
-    if (where === 'outside any checkout') return join(this.dir('scratch'), file)
-    const worktree = this.worktrees.get(where.replace(/^the worktree /, '').replace(/^"|"$/g, ''))
-    if (!worktree) throw new Error(`no ${where} here`)
-    return join(worktree, file)
   }
 
   /** The module's guard door, as `POST /api/guard` in doors.ts answers the plugin: `guard` in context.ts, 503 / 200 / 204. */
@@ -389,6 +220,6 @@ export class SecurityWorld {
     await this.bench?.close()
     for (const one of this.undo.reverse()) await one()
     for (const one of this.kits) removeKit(one)
-    for (const one of this.made) rmSync(one, { recursive: true, force: true })
+    this.removeFolders()
   }
 }
