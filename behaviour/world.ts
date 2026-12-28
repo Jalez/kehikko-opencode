@@ -194,18 +194,22 @@ export class OpenCodeWorld implements PlacesWorld {
     }
   }
 
-  async switchOnly(from: string, to: string): Promise<void> {
-    const old = this.id(from)
-    const next = this.id(to)
-    const token = 'session-change-test-key-123456'
+  private seedPrivateReply(old: string, token: string) {
     this.must(change(this.project, (places) => {
       places.sessions[old]!.token = token
       places.sessions[old]!.decision = { at: 1, text: 'Private?', choices: ['Yes'] }
     }, true))
-    const reply = agentMessageSchema.parse({
+    return agentMessageSchema.parse({
       id: 1, at: new Date().toISOString(), from: { module: 'kehikot.inbox', name: 'Inbox', person: true, session: null, place: { epic: null, kehikko: null } },
       to: { session: { module: ID, session: old } }, answers: 'Private?', answerItem: { module: ID, id: `${old}:decision:legacy-1` }, body: 'Yes',
     })
+  }
+
+  async switchOnly(from: string, to: string): Promise<void> {
+    const old = this.id(from)
+    const next = this.id(to)
+    const token = 'session-change-test-key-123456'
+    const reply = this.seedPrivateReply(old, token)
     const program: Program = {
       ...this.program_,
       supports: async (file) => ({ ...await this.program_.supports(file), backgrounds: false, lists: true, plugins: false, configures: false }),
