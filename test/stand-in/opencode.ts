@@ -80,6 +80,9 @@ mkdirSync(data, { recursive: true })
 const db = new Database(process.env.OPENCODE_DB?.startsWith('/') ? process.env.OPENCODE_DB : join(data, 'opencode.db'))
 /* As the real one waits for a reader: without it a read of the database as it writes ends this. */
 db.run('pragma busy_timeout = 5000')
+/* A task can be closed mid-write. Keep committed sessions readable by the module's
+   read-only sqlite3 without requiring it to roll back an interrupted transaction. */
+db.run('pragma journal_mode = wal')
 db.run(`create table if not exists session (id text primary key, project_id text not null, parent_id text, slug text not null, directory text not null, title text not null, version text not null, cost real not null default 0, time_created integer not null, time_updated integer not null, time_archived integer)`)
 db.run(`create table if not exists message (id text primary key, session_id text not null, time_created integer not null, time_updated integer not null, data text not null)`)
 db.run(`create table if not exists part (id text primary key, message_id text not null, session_id text not null, time_created integer not null, time_updated integer not null, data text not null)`)
