@@ -25,4 +25,4 @@ export const {
     }
     return result
   }, durable),
-})
+}, { durableViews: true, retireIds: true })

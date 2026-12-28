@@ -105,3 +105,8 @@ Feature: One conversation per space
     When the terminal switches from "Original" to "Existing" without a handoff
     Then "Auth" lists only "Original"
     And "Docs" lists only "Existing"
+
+  Scenario: Disconnect a stale conversation after a failed restore without losing its history
+    Given the space "Auth" whose own conversation is "Plan the login"
+    When the person disconnects the stale conversation in "Auth"
+    Then the program still has "Plan the login"
