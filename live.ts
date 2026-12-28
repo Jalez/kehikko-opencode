@@ -1,6 +1,6 @@
 import { SessionOpener } from 'kehikot-agent-kit/run/open'
 import { RunDecisions } from 'kehikot-agent-kit/run/run-decisions'
-import { deliveryOf as sharedDelivery } from 'kehikot-agent-kit/serve/delivery'
+import { deliveryOf as sharedDelivery, type ReportSubmission } from 'kehikot-agent-kit/serve/delivery'
 import { reserveStart, releaseStart } from 'kehikot-agent-kit/record/attachment'
 import { change as changeAttachment } from './recordStorage.ts'
 import { ambiguousHome, attachedIds, SessionStarts, AttachmentConflict } from 'kehikot-agent-kit/record/belong'
@@ -1124,7 +1124,7 @@ const TITLE_AGAIN = 60_000
 /** OpenCode's terminal adapter for the kit's delivery loop. The listing and its
  * wake permissions must stay together across the host's read and resume. */
 class OpenCodeDelivery {
-  readonly durable = false as const
+  readonly durable = true as const
   constructor(private readonly port: {
     runs: ReadonlyMap<string, Run>
     projects: ReadonlySet<string>
@@ -1145,7 +1145,7 @@ class OpenCodeDelivery {
   private readonly asleep = new Map<string, { projectPath: string; place: NamedPlace }>()
 
   private canDeliver(run: Run): boolean {
-    if (run.switchedTo || !run.settled) return false
+    if (run.switchedTo || !run.settled || run.waiting || run.status === 'waiting' || run.state === 'needs-you') return false
     const read = readPlaces(run.projectPath)
     if (!read.ok) return false
     const id = run.settled
@@ -1232,16 +1232,40 @@ class OpenCodeDelivery {
    * they begin a line of their own and none of them is sent inside this one. The caller has checked that
    * nothing is at the prompt.
    */
-  typeAtPrompt(run: Run, text: string, submit = '\r'): void {
-    run.holding = []
-    run.pty.write(text)
+  typeAtPrompt(run: Run, text: string, automated = false, report?: ReportSubmission): void {
+    const { pty, settled, token, switchVersion } = run
+    const held: string[] = []
+    run.holding = held
+    const current = () => run.holding === held && !run.ended && !run.rested &&
+      run.pty === pty && this.port.runs.get(run.id) === run && run.settled === settled &&
+      run.token === token && run.switchVersion === switchVersion && !run.switchedTo &&
+      run.status !== 'waiting' && run.state !== 'needs-you' && !run.waiting &&
+      (!automated || this.canDeliver(run))
+    // The paste may already be visible. Never retry it or send queued keys to a different prompt.
+    const uncertain = () => {
+      if (run.holding === held) run.holding = null
+      run.prompt.chars = Math.max(run.prompt.chars, text.length)
+      report?.('unknown')
+      this.port.log('opencode: prompt submission uncertain, no automatic retry')
+    }
+    try {
+      pty.write(text)
+    } catch {
+      return uncertain()
+    }
     setTimeout(() => {
-      if (run.ended) {
-        run.holding = null
-        return
+      try {
+        if (!current() || this.port.standing(run, true).state !== 'idle' ||
+            (automated && !readSettings(run.projectPath).wakeOnMessages)) return uncertain()
+        pty.write('\r')
+      } catch {
+        return uncertain()
       }
-      run.pty.write(submit)
-      setTimeout(() => this.release(run), HELD_AFTER).unref?.()
+      setTimeout(() => {
+        if (current()) this.release(run)
+        else if (run.holding === held) run.holding = null
+      }, HELD_AFTER).unref?.()
+      report?.('submitted')
     }, ENTER_AFTER).unref?.()
   }
 
@@ -1259,13 +1283,12 @@ class OpenCodeDelivery {
     return null
   }
 
-  private submit(run: Run, text: string, event: 'typed' | 'reminded'): number {
+  private submit(run: Run, text: string, event: 'typed' | 'reminded', report?: ReportSubmission): void {
     const now = this.port.now()
     run.prompt = { chars: 0, sentAt: now + ENTER_AFTER }
     run.stirredAt = now
     run.reminder[event](now)
-    this.typeAtPrompt(run, pasted(text))
-    return now
+    this.typeAtPrompt(run, pasted(text), true, report)
   }
 
   /**
@@ -1275,18 +1298,22 @@ class OpenCodeDelivery {
    * message into it, and a message never steers a turn. Never into a question on screen or text the
    * person has not sent. False when it cannot be now.
    */
-  deliver(key: string, text: string, messages: readonly AgentMessage[] = []): boolean {
+  deliver(key: string, text: string, messages: readonly AgentMessage[] = [], report?: ReportSubmission): boolean {
     const run = this.runOf(key)
-    if (run && !this.canDeliver(run)) return false
-    if (!run || run.rested) return false
+    if (!run || run.rested || run.holding || run.settled !== key || !this.canDeliver(run)) return false
+    if (!readSettings(run.projectPath).wakeOnMessages) return false
     const state = this.deliveryState(run)
     if (state !== 'idle') return false
     if (!text.trim()) return false
-    const now = this.submit(run, text, 'typed')
-    /* A reply the person sent from the Inbox answers it; a module's or another session's note does not. */
     const session = run.settled
-    if (session && messages.some(one => one.answerItem)) this.port.resolve(run.projectPath, session, entry => inboxDecisions(entry, session, messages, now))
-    this.port.log(`opencode: a message came for ${run.settled ?? run.id}, ${state === 'idle' ? 'idle at its prompt' : 'working'}; typed into it`)
+    this.submit(run, text, 'typed', outcome => {
+      report?.(outcome)
+      if (outcome !== 'submitted') return
+      if (session && messages.some(one => one.answerItem)) {
+        this.port.resolve(run.projectPath, session, entry => inboxDecisions(entry, session, messages, this.port.now()))
+      }
+      this.port.log(`opencode: message submitted to ${session}`)
+    })
     return true
   }
 
@@ -1301,14 +1328,15 @@ class OpenCodeDelivery {
   remindStalls(): number {
     let reminded = 0
     for (const run of this.port.runs.values()) {
-      if (run.what !== 'session' || run.ended || run.rested || run.switchedTo) continue
+      if (run.what !== 'session' || run.ended || run.rested || run.holding || !this.canDeliver(run)) continue
       const settings = readSettings(run.projectPath)
       const state = this.deliveryState(run)
       const own = run.token !== null && (run.joined === null || run.owned)
       const decided = run.reminder.decide(this.port.now(), { on: settings.remindTurnEnd, wake: settings.wakeOnMessages, own, state })
       if (!decided.remind) continue
-      this.submit(run, TURN_REMINDER, 'reminded')
-      this.port.log(`opencode: ${run.settled ?? run.id} stopped without saying how its turn ended; reminded once — ${decided.why}`)
+      this.submit(run, TURN_REMINDER, 'reminded', outcome => {
+        if (outcome === 'submitted') this.port.log(`opencode: ${run.settled ?? run.id} reminded once — ${decided.why}`)
+      })
       reminded += 1
     }
     return reminded
@@ -1319,7 +1347,7 @@ class OpenCodeDelivery {
    * here with no viewer, and the messages typed in as its first prompt once it is at its prompt.
    * Never one open in another process (`start` refuses it).
    */
-  async resumeFor(key: string, text: string, messages: readonly AgentMessage[] = []): Promise<boolean> {
+  async resumeFor(key: string, text: string, messages: readonly AgentMessage[] = [], report?: ReportSubmission): Promise<boolean> {
     const where = this.asleep.get(key)
     if (!where || this.runOf(key)) return false
     const run = await this.port.start(where.projectPath, key, {
@@ -1340,8 +1368,10 @@ class OpenCodeDelivery {
     /* Woken for the question it keeps open: not again for the same one (#694). */
     this.wakes.woke(key)
     const until = this.port.now() + RESUME_READY_MS
-    while (!run.ended && this.port.now() < until) {
-      if (this.port.standing(run).state === 'idle') return this.deliver(run.settled ?? run.id, text, messages)
+    const version = run.switchVersion
+    while (!run.ended && !run.switchedTo && run.switchVersion === version && this.port.now() < until) {
+      if (this.runOf(key) !== run) return false
+      if (this.port.standing(run).state === 'idle') return this.deliver(key, text, messages, report)
       await new Promise((done) => setTimeout(done, 500))
     }
     return false
@@ -1458,7 +1488,7 @@ export class Runs {
     this.terminalDelivery = new OpenCodeDelivery({
       runs: this.runs, projects: this.projects, unviewed: this.unviewed,
       now: this.now, log: this.log,
-      standing: run => this.standing(run),
+      standing: (run, pending) => this.standing(run, pending),
       type: (run, data) => this.type(run, data),
       start: (project, id, asked) => this.start(project, id, asked),
       resolve: (project, id, edit) => this.resolve(project, id, edit),
@@ -1777,6 +1807,8 @@ export class Runs {
   /** Where a session says it is (`status`), and when; the meter told when that changes whether Compact and Clear can be pressed. */
   private where(run: Run, status: ActiveStatus, taken: number, at = this.now()): void {
     const before = this.readiness(run)
+    // Even a transient permission prompt invalidates pending automated input.
+    if (status === 'waiting') run.holding = null
     run.status = status
     run.statusAt = at
     run.statusTaken = taken
@@ -1810,7 +1842,7 @@ export class Runs {
    * asking the person, with text the person typed and has not sent, or not known — with the
    * sentence Compact and Clear say for each.
    */
-  standing(run: Run): { state: DeliveryState; why: string } {
+  standing(run: Run, pendingSubmit = false): { state: DeliveryState; why: string } {
     if (run.what !== 'session' || run.ended) return { state: 'unknown', why: 'The session is not running.' }
     if (!run.settled) return { state: 'unknown', why: 'Nothing has been said in this conversation yet.' }
     if (run.prompt.chars > 0) return { state: 'typing', why: 'Something is typed at OpenCode’s prompt and not sent. Send it or clear it first.' }
@@ -1825,7 +1857,7 @@ export class Runs {
     if (!newest) return { state: 'unknown', why: 'It is not known yet whether OpenCode is waiting at its prompt.' }
     if (!newest.idle) return { state: newest.state, why: newest.why }
     /* At its prompt since the last line: said after it, or nothing said for a while after it. */
-    if (newest.at <= run.prompt.sentAt + newest.taken && this.now() - run.prompt.sentAt < TAKEN_AFTER) return { state: 'busy', why: 'OpenCode has not been seen at its prompt since a line was sent to it.' }
+    if (!pendingSubmit && newest.at <= run.prompt.sentAt + newest.taken && this.now() - run.prompt.sentAt < TAKEN_AFTER) return { state: 'busy', why: 'OpenCode has not been seen at its prompt since a line was sent to it.' }
     /* Not what it prints: an idle program redraws when its terminal gains or loses the keyboard (measured), so printing says nothing here. */
     return { state: 'idle', why: '' }
   }
@@ -1881,11 +1913,11 @@ export class Runs {
 
   deliverySessions() { return this.terminalDelivery.deliverySessions() }
   remindStalls() { return this.terminalDelivery.remindStalls() }
-  resumeFor(key: string, text: string, messages?: readonly AgentMessage[]) {
-    return this.terminalDelivery.resumeFor(key, text, messages)
+  resumeFor(key: string, text: string, messages?: readonly AgentMessage[], report?: ReportSubmission) {
+    return this.terminalDelivery.resumeFor(key, text, messages, report)
   }
-  deliver(key: string, text: string, messages?: readonly AgentMessage[]) {
-    return this.terminalDelivery.deliver(key, text, messages)
+  deliver(key: string, text: string, messages?: readonly AgentMessage[], report?: ReportSubmission) {
+    return this.terminalDelivery.deliver(key, text, messages, report)
   }
 
   /** The titles of the tasks started here, by conversation (`entitle`). */

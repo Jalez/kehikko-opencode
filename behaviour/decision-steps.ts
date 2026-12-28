@@ -1,3 +1,4 @@
+import { submission } from 'kehikot-agent-kit/serve/delivery'
 // @ts-expect-error -- OpenCode loads the plugin as plain JavaScript.
 import { KehikotPlugin } from '../plugin/opencode/kehikot.js'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -84,7 +85,8 @@ async function questions(w: OpenCodeWorld, legacy = false) {
       await runs.readCutOffs(project, true)
       const report = { ...message, from: { ...message.from, person: false }, body: `reply ${await code(first)} Yes` }
       const framed = typedMessages([report])
-      expect(runs.deliver(session, framed, [report])).toBe(true)
+      expect(await submission(done => runs.deliver(session, framed, [report], done))).toBe('submitted')
+      await Bun.sleep(125) // release the prompt before the next simulated turn
       await chat(framed)
       runs.received(token, [{ ...message, answerItem: undefined }, { ...message, to: { project: true } }])
     },
@@ -95,7 +97,7 @@ async function questions(w: OpenCodeWorld, legacy = false) {
     },
     async inbox() {
       time += 60_000
-      expect(runs.deliver(session, typedMessages([message]), [message])).toBe(true)
+      expect(await submission(done => runs.deliver(session, typedMessages([message]), [message], done))).toBe('submitted')
       flushRecord()
       runs = make()
       runs.know(project)
