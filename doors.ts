@@ -1,3 +1,4 @@
+import { sessionDoors } from 'kehikot-agent-kit/serve/session-doors'
 import { saidVars } from './posting.ts'
 import { deleteExtra } from 'kehikot-agent-kit/serve/delete-extra'
 import { HELD_PATH, PLACE_FACTS_PARAM, PROJECT_ID } from 'kehikot-module-protocol'
@@ -278,81 +279,8 @@ export async function answer(
     return written.ok ? ok({ ok: true, settings: written.value }) : bad(written.error)
   }
 
-  /* End a running session, because a person chose that one. Never asked OF a
-     person: nothing is refused for want of one being ended (see live.ts). */
-  if (path === '/api/end' && method === 'POST') {
-    const id = typeof body?.session === 'string' ? body.session : ''
-    if (!PROGRAM.isId(id)) return bad('that is not a session id')
-    return ok({ ok: true, ended: theRuns().end(id) })
-  }
-
-  /* Resume a running session in its project's new folder, because a person pressed that: the
-     folder was renamed while it ran. Refused while it is working (see `restartIn` in live.ts). */
-  if (path === '/api/restart' && method === 'POST') {
-    const id = typeof body?.session === 'string' ? body.session : ''
-    if (!PROGRAM.isId(id)) return bad('that is not a session id')
-    const done = theRuns().restartIn(id, body?.why === 'doors' ? 'doors' : body?.why === 'folders' ? 'folders' : 'moved')
-    return done === true ? ok({ ok: true }) : bad(done, 409)
-  }
-
-  /* A person's say about where a conversation belongs: "Make this the kehikko's own" for the one on
-     screen (`own`). `/kehikot-here` assigns through its own door below. */
-  if (path === '/api/assign' && method === 'POST') {
-    const id = typeof body?.session === 'string' ? body.session : ''
-    const key = typeof body?.key === 'string' ? body.key : ''
-    const place = readPlaceKey(key)
-    if (!PROGRAM.isId(id)) return bad('that is not a session id')
-    if (!place) return bad('that is not a place')
-    const names = (typeof body?.names === 'object' && body.names !== null ? body.names : {}) as { kehikko?: unknown }
-    const written = assign(typeof body?.projectPath === 'string' ? body.projectPath : null, { ...place, ...(typeof names.kehikko === 'string' ? { kehikkoName: names.kehikko.slice(0, 120) } : {}) }, id, { own: body?.own === true, ...(Array.isArray(body?.replace) ? { replace: body.replace } : {}) })
-    if (written.ok) theRuns().recorded()
-    return written.ok ? ok({ ok: true }) : bad(written.error)
-  }
-
-  /* What this page has on screen: its project, its place, and whether its kehikko has an OpenCode
-     container — what `/kehikot-here` assigns to. Said by the page on every change and as its feed
-     opens; kept only while that feed is open. */
-  if (path === '/api/showing' && method === 'POST') {
-    const page = typeof body?.page === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(body.page) ? body.page : null
-    if (!page) return bad('that is not a page')
-    const key = typeof body?.key === 'string' ? body.key : ''
-    const place = readPlaceKey(key)
-    const root = place ? projectRoot(typeof body?.projectPath === 'string' ? body.projectPath : null) : null
-    if (!place || !root?.ok) {
-      theRuns().show(page, null)
-      return ok({ ok: true, showing: false })
-    }
-    const names = Array.isArray(body?.partNames) ? body.partNames.slice(0, place.parts.length).map((one) => (typeof one === 'string' ? one.slice(0, 120) : '')) : []
-    const kept = theRuns().show(page, {
-      projectPath: root.value,
-      key,
-      place: {
-        ...place,
-        ...(typeof body?.kehikkoName === 'string' ? { kehikkoName: body.kehikkoName.slice(0, 120) } : {}),
-        ...(names.length === place.parts.length && names.every(Boolean) ? { partNames: names } : {}),
-      },
-      onScreen: body?.onScreen === true,
-    })
-    /* Not kept when the page's feed is not open: it says it again as the feed opens. */
-    return ok({ ok: true, showing: kept })
-  }
-
-  /* Which doors a running session would be given now that it was not: the line offering a restart. */
-  if (path === '/api/doors' && method === 'GET') {
-    const id = query.get('session') ?? ''
-    if (!PROGRAM.isId(id)) return bad('that is not a session id')
-    return ok({ ok: true, changed: await theRuns().doorsChanged(id) })
-  }
-
-  /* Take a session off a place. The session is kept, and so is its transcript:
-     it goes back among the ones that can be attached. */
-  if (path === '/api/detach' && method === 'POST') {
-    const id = typeof body?.session === 'string' ? body.session : ''
-    const key = typeof body?.key === 'string' ? body.key : ''
-    if (!PROGRAM.isId(id)) return bad('that is not a session id')
-    const written = detach(typeof body?.projectPath === 'string' ? body.projectPath : null, key, id)
-    return written.ok ? ok({ ok: true }) : bad(written.error)
-  }
+  const session = await sessionDoors(method, path, query, body, { isId: id => PROGRAM.isId(id), readPlaceKey, projectRoot, assign, detach, theRuns })
+  if (session) return session
 
   /* Delete one of a place's other conversations (the agent kit's `deleteExtra`): asked once, then done. */
   if (path === '/api/delete-other' && method === 'POST') {

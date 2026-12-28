@@ -1,3 +1,4 @@
+import { SessionOpener } from 'kehikot-agent-kit/run/open'
 import { RunDecisions } from 'kehikot-agent-kit/run/run-decisions'
 import { deliveryOf as sharedDelivery } from 'kehikot-agent-kit/serve/delivery'
 import { reserveStart, releaseStart } from 'kehikot-agent-kit/record/attachment'
@@ -16,7 +17,7 @@ import type { Duplex } from 'node:stream'
 
 import { WAITING, saidName } from './names.ts'
 import { hold as holdSocket, serveSockets } from 'kehikot-agent-kit/serve/sockets'
-import { CLOSED_ORPHANED, ORPHANED, type Top } from 'kehikot-agent-kit/serve/top'
+import { CLOSED_ORPHANED, type Top } from 'kehikot-agent-kit/serve/top'
 import type { PostingAsked } from 'kehikot-agent-kit/serve/posting'
 import { inFolders, resumeFolder, startFolder } from 'kehikot-agent-kit/serve/folder'
 import { liveState } from 'kehikot-agent-kit/serve/live'
@@ -1143,9 +1144,8 @@ export class Runs {
   private readonly now: () => number
   private readonly log: (line: string) => void
   /** Opens in flight, by id, so two viewers arriving together get one run and not two. */
-  private readonly resolving = new Map<string, Promise<Top | Refusal | null>>()
+  private readonly opener = new SessionOpener<Run>()
   private readonly launches = new SessionStarts<Run | Refusal>()
-  private readonly starting = new Map<string, Promise<Run | Refusal>>()
   /** Pages following along (see `subscribe`). */
   private readonly followers = new Set<Follower>()
   /** Notices no page was there to take, oldest first. */
@@ -2041,61 +2041,17 @@ export class Runs {
    * one.
    */
   async open(asked: Extract<Opening, { what: 'session' }>, viewer: Viewer): Promise<Run | Refusal> {
-    const root = projectRoot(asked.projectPath)
-    if (!root.ok) return { code: CLOSED.refused, why: root.error }
-    const projectPath = root.value
-    if (!asked.session) {
-      const read = readPlaces(projectPath)
-      if (!read.ok) return { code: CLOSED.refused, why: read.error }
-      const attached = attachedIds(read.value, placeKey(asked.place))
-      if (attached.length > 1) return { code: CLOSED.refused, why: new AttachmentConflict().message }
-      if (attached.length) asked = { ...asked, session: attached[0]! }
-    }
-    this.know(projectPath)
-
-    /* A sub-agent's conversation recorded as the place's (the kit's rule, the same in every agent module): never
-       resumed by itself but as the conversation that spawned it, which the record is rewritten to; one whose parent
-       is not here is said in plain words. */
-    if (asked.session && !this.find(asked.session)) {
-      const key = JSON.stringify([projectPath, asked.session])
-      const lookup = this.resolving.get(key) ?? this.topOf(projectPath, asked.session)
-      this.resolving.set(key, lookup)
-      const top = await lookup.finally(() => {
-        if (this.resolving.get(key) === lookup) this.resolving.delete(key)
-      })
-      if (top && 'code' in top) return top
-      if (top && 'orphan' in top) return { code: CLOSED.orphaned, why: ORPHANED }
-      if (top && top.id !== asked.session) {
-        viewer.say({ session: top.id })
-        asked = { ...asked, session: top.id }
-      }
-    }
-
-    const running = asked.session ? this.find(asked.session) : null
-    if (running) {
-      if (running.switchedTo) return { code: CLOSED.refused, why: 'This terminal switched conversations. Close it before reopening the original conversation.' }
-      if (!this.claim(running, projectPath, asked.projectId ?? null)) return { code: CLOSED.refused, why: 'That session is running in another project.' }
-      this.remember(running, asked.place)
-      this.attach(running, viewer, asked.cols, asked.rows, 'attached', !asked.unwatched)
-      return running
-    }
-
-    const id = asked.session ?? this.program.newId()
-    const inFlight = this.starting.get(id)
-    const started = inFlight ?? this.start(projectPath, id, asked)
-    if (!inFlight) {
-      this.starting.set(id, started)
-      const release = () => this.starting.delete(id)
-      void started.then(release, release)
-    }
-    const run = await started
-    if ('code' in run) {
-      /* Said before the socket closes: a close reason is 123 bytes, and this is what the page asks its person with. */
-      if (run.elsewhere) viewer.say({ elsewhere: run.elsewhere, session: id })
-      return run
-    }
-    this.attach(run, viewer, asked.cols, asked.rows, inFlight ? 'attached' : run.joined && !run.owned ? 'background' : run.copyOf ? 'copy' : run.settled ? 'resumed' : 'new', !asked.unwatched)
-    return run
+    return this.opener.open(asked, viewer, {
+      CLOSED, projectRoot, readPlaces, placeKey,
+      know: path => this.know(path),
+      find: id => this.find(id),
+      topOf: (path, id) => this.topOf(path, id),
+      claim: (run, path, project) => this.claim(run, path, project),
+      remember: (run, place) => this.remember(run, place),
+      attach: (...args) => this.attach(...args),
+      newId: () => this.program.newId(),
+      start: (path, id, request) => this.start(path, id, request),
+    })
   }
 
   /** Whether `run` is the project's at `root`, following its folder when it moved (the kit's `claim`). */
