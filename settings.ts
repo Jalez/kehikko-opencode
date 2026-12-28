@@ -1,3 +1,4 @@
+import { spaceRunField } from 'kehikot-agent-kit/serve/settings-reader'
 import { AGENT_DEFAULTS, agentSettingFields, agentSettingIssue, agentSettingsOf, type AgentSettings } from 'kehikot-agent-kit/serve/settings'
 import { KEHIKOT_DIR, settingsDeclarationSchema, type SettingField } from 'kehikot-module-protocol'
 
@@ -85,19 +86,15 @@ export const SETTINGS: SettingField[] = agentSettingFields(
       default: 'default',
       personOnly: true,
     },
-    {
-      key: 'spaceRunMode',
-      label: 'Permission mode for runs that spaces start',
+    spaceRunField({
       description:
         'For conversations Kehikot starts for a space, never ones you open: nobody watches those, so a question stops one. Edits only lets it edit files in the project without asking. Every shell command still asks, and the run waits for you in the Inbox. Nothing your config denies is allowed. A run that only reads stays read-only. Applies when a run starts or resumes.',
-      type: 'choice',
       choices: [
         { value: SPACE_RUN_EDITS, label: 'Edits only: edits without asking; every shell command asks (Inbox)' },
         { value: SPACE_RUN_YOURS, label: 'Your default: edits and commands ask as your config says (Inbox)' },
       ],
       default: SPACE_RUN_EDITS,
-      personOnly: true,
-    },
+    }),
   ]),
 )
 

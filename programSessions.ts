@@ -1,6 +1,7 @@
+import { sessionAliases } from 'kehikot-agent-kit/serve/program-hooks'
 import { settledTop, type Lineage } from 'kehikot-agent-kit/serve/top'
 import { execFile } from 'node:child_process'
-import { realpathSync } from 'node:fs'
+import { spellings } from 'kehikot-agent-kit/record/session-paths'
 import { stat } from 'node:fs/promises'
 import { runnable, databaseFile } from './programDiscovery.ts'
 import { type Recorded } from './programTypes.ts'
@@ -89,17 +90,6 @@ export function sessionsQuery(folders: readonly string[], also: readonly string[
   return `select s.id as id, s.title as title, s.directory as directory, s.time_updated as updated, s.cost as cost, ${PROMPT('s.id', 'asc')} as first, ${PROMPT('s.id', 'desc')} as last from session s where ${where.join(' or ')} order by s.time_updated desc limit 500`
 }
 
-/** A folder as the program would name it: OpenCode writes the path it finds itself in (`/tmp` is `/private/tmp`). */
-function spellings(path: string): Set<string> {
-  const out = new Set([path])
-  try {
-    out.add(realpathSync(path))
-  } catch {
-    /* Not there. */
-  }
-  return out
-}
-
 /** What was last read, by the query, kept while the database and its write-ahead log are unchanged. */
 const kept = new Map<string, { stamp: string; rows: Row[] }>()
 
@@ -175,17 +165,7 @@ export function headOf(id: string, _held?: ReadonlyMap<string, Recorded>, _live?
  * own id, which only this module and the session's environment know (`learnSession`). `/new` (or
  * `/clear`) and `/sessions` in the TUI are another session in the same process, said the same way.
  */
-const LEARNED = new Map<string, string>()
-
-export function learnSession(opened: string, session: string): void {
-  if (!SESSION_ID.test(opened) || !SESSION_ID.test(session)) return
-  LEARNED.delete(opened)
-  LEARNED.set(opened, session)
-  while (LEARNED.size > 1024) LEARNED.delete(LEARNED.keys().next().value!)
-}
-
-/** The conversation a run's own id was said to be (`learnSession`), or null. */
-export const learnedSession = (opened: string): string | null => LEARNED.get(opened) ?? null
+export const { learnSession, learnedSession } = sessionAliases(SESSION_ID)
 
 /** Whether OpenCode's database holds a session by this id (any folder). */
 async function exists(id: string): Promise<boolean> {
@@ -214,5 +194,5 @@ export async function lineageOf(projectPath: string, id: string): Promise<Lineag
 
 /** The conversation `id` is, once there is a record of it: its top-level conversation (the kit's rule), never a sub-agent's. */
 export async function settled(projectPath: string, id: string): Promise<string | null> {
-  return settledTop(LEARNED.get(id) ?? id, (one) => lineageOf(projectPath, one))
+  return settledTop(learnedSession(id) ?? id, (one) => lineageOf(projectPath, one))
 }

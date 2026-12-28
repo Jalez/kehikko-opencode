@@ -1,9 +1,10 @@
-import { topOf } from 'kehikot-agent-kit/serve/top'
+import { installerOutput, installer } from 'kehikot-agent-kit/serve/installer-output'
+import { sessionIdentity } from 'kehikot-agent-kit/serve/program-hooks'
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { delimiter, join } from 'node:path'
 import { runnable, toolDirs, installPath, BINARY, find, supports, environment } from './programDiscovery.ts'
-import { type Install, type State, type Running, type Active, type Program } from './programTypes.ts'
+import { type Install, type Running, type Active, type Program } from './programTypes.ts'
 import { SESSION_ID, folderOfRecord, settled, lineageOf, sessions } from './programSessions.ts'
 export { type Found, type Able, type Backgrounded, type Active, type ActiveStatus, type Running, type State, type Recorded, type Install, type Program } from './programTypes.ts'
 export { home, dataDir, databaseFile, nativeOf, npmPrefix, versionOf } from './programDiscovery.ts'
@@ -55,28 +56,12 @@ export function installFor(env: NodeJS.ProcessEnv = process.env): Install {
 }
 
 /** The install command, or the stand-in a test names (`KEHIKOT_OPENCODE_INSTALL_LINE`, from the environment of whoever started this server). */
-function install(env: NodeJS.ProcessEnv = process.env): Install {
-  const said = env.KEHIKOT_OPENCODE_INSTALL_LINE
-  const chosen = installFor(env)
-  return said ? { ...chosen, line: said } : chosen
-}
-
-function installEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return { ...env, PATH: installPath(env) }
-}
+const installation = installer(() => process.env, 'KEHIKOT_OPENCODE_INSTALL_LINE', installFor, installPath)
 
 /* eslint-disable-next-line no-control-regex */
 const ESCAPES = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007]*\u0007/g
 
-/** Terminal output as plain text. */
-export function plain(output: string): string {
-  return output.replace(ESCAPES, '').replace(/\r/g, '')
-}
-
-/** Whether an installer failed for lack of permission to write where it was asked to. */
-export function deniedWrite(output: string): boolean {
-  return /\bEACCES\b|permission denied/i.test(plain(output))
-}
+export const { plain, deniedWrite } = installerOutput(ESCAPES)
 
 /**
  * What the person is told when the installer ended and no binary was found: plain words and the
@@ -120,14 +105,7 @@ function explain(output: string, exitCode: number, ran: string, env: NodeJS.Proc
  * A question asked in prose is a turn that ended, `finished` like any other. A person typing into a
  * session that was waiting for them is the answer as well (live.ts).
  */
-const SIGNALS: Record<string, State> = {
-  UserPromptSubmit: 'working',
-  PostToolUse: 'working',
-  PermissionRequest: 'needs-you',
-  AskUser: 'needs-you',
-  Stop: 'finished',
-  Interrupt: 'finished',
-}
+import { SIGNALS } from 'kehikot-agent-kit/serve/program-hooks'
 
 /** Every word the plugin may post; anything else is dropped. */
 export const WORDS: readonly string[] = ['Ready', 'SessionStart', 'UserPromptSubmit', 'PostToolUse', 'PermissionRequest', 'AskUser', 'Stop', 'Interrupt', 'Compacted', 'SubagentStart', 'SubagentStop', 'Usage', 'OutOfUsage']
@@ -224,14 +202,10 @@ export const PROGRAM: Program = {
   find,
   supports,
   newId,
-  isId: (id) => SESSION_ID.test(id),
+  ...sessionIdentity(SESSION_ID, lineageOf, settled, sessions),
   fresh,
   resume,
-  settled,
-  topOf: (projectPath, id) => topOf(id, (one) => lineageOf(projectPath, one)),
-  sessions,
-  install,
-  installEnvironment,
+  ...installation,
   explain,
   environment,
   signal: (event) => (Object.hasOwn(SIGNALS, event) ? SIGNALS[event]! : null),

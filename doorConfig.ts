@@ -2,12 +2,10 @@ import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { hostPlace as lookup, type DoorsAsked, type HostPlace, type SessionDoor } from 'kehikot-agent-kit/serve/host-place'
-export { hostChangesOf, kehikkoSkillsOf, onStartingHost, type DoorsAsked, type HostPlace, type ModuleOn, type SessionDoor } from 'kehikot-agent-kit/serve/host-place'
-import { LAUNCH_SECRET_ENV, askedHosts, launchKeyOf, loopbackOrigin, doorUrl } from 'kehikot-module-protocol/serve'
-
 import { ID } from './manifest.ts'
-import { PLACE_TOKEN } from './record.ts'
+import { LAUNCH_SECRET_ENV } from 'kehikot-module-protocol/serve'
+import { sessionDoors, type SessionDoor, serverName } from 'kehikot-agent-kit/serve/host-place'
+export { hostChangesOf, kehikkoSkillsOf, onStartingHost, type DoorsAsked, type ModuleOn, type SessionDoor, type HostPlace } from 'kehikot-agent-kit/serve/host-place'
 
 /**
  * A session's Kehikot doors, each carrying its place (protocol 2.4.0).
@@ -30,54 +28,11 @@ import { PLACE_TOKEN } from './record.ts'
 
 /** The name this module's own door goes under in a session's config when the host did not hand it (`withOwnDoor`): the one the notes name. */
 export const OWN_DOOR = 'kehikko-opencode'
-
-/**
- * A session's doors with this module's own among them, carrying the session's token
- * (Jalez/kehikko-claude#80). The notes tell a session to end its turns, and to message, on this
- * module's door. When the host handed no doors (none answered at the start) or left this module's
- * out, the session connected the person's own entry for it instead, which carries no token and so
- * lists no message tools, while its hook (which does carry the token) said it could message. So this
- * module adds its own door, at the starting host's stable address, when the host's list has none of this module's; the
- * host's own is kept when it handed one (it may be on the module's stable address). Null port or a
- * token that is not one: the doors as they were.
- */
-export function withOwnDoor(doors: readonly SessionDoor[] | null, host: string | null, token: string): SessionDoor[] | null {
-  if (doors?.some((door) => door.module === ID)) return [...doors]
-  if (!host || !loopbackOrigin(host) || !PLACE_TOKEN.test(token)) return doors ? [...doors] : null
-  /* On the stable address of the host that started this module (protocol 2.95.0): never this module's own port, which a restart onto a taken one moves. */
-  const own: SessionDoor = { module: ID, name: OWN_DOOR, url: doorUrl(host, ID, token), transport: 'http' }
-  return [...(doors ?? []).filter((door) => door.name !== OWN_DOOR), own]
-}
-
-/** A token for a conversation: 32 random bytes, URL-safe. */
+export const { withOwnDoor, hostOrigins, launchKey, hostDoors, hostPlace } = sessionDoors(ID, OWN_DOOR, () => process.env)
 export const freshToken = (): string => randomBytes(32).toString('base64url')
 
-/** The hosts a session's place is asked of: the host that started this module alone, when it said so (`askedHosts`, protocol 2.95.0). */
-export function hostOrigins(env: Record<string, string | undefined> = process.env): string[] {
-  return askedHosts(env)
-}
-
-export function launchKey(env: Record<string, string | undefined> = process.env): string | null {
-  return launchKeyOf(askedHosts(env)[0], env)
-}
-
-/**
- * Ask the host for a session's doors and the modules on its kehikko (`POST /host/place`). Null
- * when no host answers or it refuses. Asked again with the same token, it is the kehikko as it is
- * now: what `context.ts` tells a running session changed.
- */
-export async function hostPlace(asked: DoorsAsked, options: { env?: Record<string, string | undefined>; fetch?: typeof fetch; timeoutMs?: number } = {}): Promise<HostPlace | null> {
-  return lookup(ID, asked, { ...options, env: options.env ?? process.env })
-}
-
-export async function hostDoors(asked: DoorsAsked, options: Parameters<typeof hostPlace>[1] = {}): Promise<SessionDoor[] | null> {
-  return (await hostPlace(asked, options))?.doors ?? null
-}
-
 /** A door's name as an MCP server's name in OpenCode: letters, digits, `_` and `-` (its tools are called `<name>_<tool>`). */
-export function serverName(name: string): string {
-  return name.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64) || 'kehikot'
-}
+export { serverName }
 
 /** One door as OpenCode's configuration says a remote MCP server (opencode.ai/docs/mcp-servers). */
 export interface McpEntry {

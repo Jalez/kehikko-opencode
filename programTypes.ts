@@ -1,4 +1,5 @@
-import { type Top } from 'kehikot-agent-kit/serve/top'
+import type * as Shared from 'kehikot-agent-kit/run/program-types'
+import type { Found, State } from 'kehikot-agent-kit/run/program-types'
 
 /**
  * The contract for one agent. program.ts assembles the implementation from
@@ -48,117 +49,48 @@ import { type Top } from 'kehikot-agent-kit/serve/top'
  * tests run a stand-in, never a model provider.
  */
 
-export interface Found {
-  /** The binary, absolute, or null when no candidate is an executable file. */
-  file: string | null
-  /** Every directory looked in, in the order it was looked in. */
-  looked: string[]
-  /** The ones among them that are not from PATH: the usual places an install lands. */
-  usual: string[]
-}
+export type { Found }
 
-export interface Able {
-  ok: boolean
-  /** What this copy lacks, for the sentence on screen. Null when ok, or when nothing could be told. */
-  missing: string | null
-  /** Whether this copy loads the plugin from a per-run folder: how a session says what it is doing. */
-  tells: boolean
-  /** Whether this copy can be asked which process was started on which session (its arguments). */
-  lists: boolean
-  /** Whether this copy takes a display name for a session. OpenCode does not, at start. */
-  names?: boolean
-  /** Whether this copy takes a configuration folder for one process (`OPENCODE_CONFIG_DIR`): how a session is given its place. */
-  configures?: boolean
-  /** Whether a session can be given this module's skills (`skills/` in that folder). */
-  plugins?: boolean
-  /** Whether this copy runs a session in the background that outlives this process. Not as this module starts it. */
-  backgrounds?: boolean
+export interface Able extends Shared.Able {
   /** Whether the plugin may give OpenCode a tool with a JSON-schema argument (`kehikot_here`): 1.14.49 and later. */
   tools?: boolean
-  /** Whether this copy can be held to reading: it reads a session's own configuration folder, where the permissions that hold it are written (`configures`; protocol 2.126.0). */
-  reads?: boolean
   /** The release, as `--version` said it; null when it could not be read. */
   version?: string | null
 }
 
 /** A session started or woken in the background, or why not. OpenCode never is: the type stays for the interface. */
-export type Backgrounded = { ok: true; handle: string; active: Active } | { ok: false; why: string }
+export type Backgrounded = Shared.Backgrounded
 
 /**
  * One conversation a process holds now, as far as can be told: an `opencode` process started with
  * `--session <id>` (or `-s`). A process started with no id and on a conversation since is not
  * seen; OpenCode keeps no lock per conversation to ask (it writes one database for all of them).
  */
-export interface Active {
-  session: string
-  /** Always `interactive` for OpenCode as found: nothing it runs here can be attached to. */
-  kind: 'background' | 'interactive' | 'other'
-  called: string
-  /** What `attach` would take. Null. */
-  handle: string | null
-  pid: number | null
-  cwd: string
-  startedAt: number | null
-  name: string
-  state?: State | null
-  status?: ActiveStatus | null
-}
+export type { Active } from 'kehikot-agent-kit/run/program-types'
 
-export type ActiveStatus = 'idle' | 'busy' | 'waiting' | 'shell'
+export type { ActiveStatus } from 'kehikot-agent-kit/run/program-types'
 
-export type Running = { known: true; active: Active[] } | { known: false; why: 'too-old' | 'failed' }
+export type { Running } from 'kehikot-agent-kit/run/program-types'
 
 /** What a session is doing, as far as its program says. */
-export type State = 'working' | 'needs-you' | 'finished'
+export type { State }
 
 /** One session as the program's own records describe it. */
-export interface Recorded {
-  id: string
-  /** What the session is called: its title, or its first prompt while it has OpenCode's default title. `''` when nothing readable was found. */
-  label: string
-  firstPrompt?: string
-  lastPrompt?: string
-  prs?: { number: number; url: string }[]
-  /** The sessions this conversation was carried on in. OpenCode resumes a conversation under its own id, so none. */
-  next?: string[]
-  /** When the record last changed, in milliseconds. */
-  lastActive: number
+export interface Recorded extends Shared.Recorded {
   /** What the conversation cost, as OpenCode summed it (its `session.cost`); 0 for nothing priced. */
   cost?: number
   /** The folder OpenCode ran it in (its `session.directory`), when the record names one. */
   folder?: string
 }
 
-export interface Install {
-  line: string
-  lands: string
-  source: string
-  checked: string
-}
+export type { Install } from 'kehikot-agent-kit/run/program-types'
 
-export interface Program {
-  name: string
-  binary: string
+export interface Program extends Shared.Program<Able, Recorded> {
   find(env?: NodeJS.ProcessEnv): Found
-  supports(file: string): Promise<Able>
-  newId(): string
-  isId(id: string): boolean
   fresh(id: string, name?: string): string[]
   resume(id: string, name?: string, line?: string): string[]
-  /** Protocol 2.126.0: the flags that hold a run to reading, added to every start and resume of a conversation that only reads (its permissions are in its folder: `READ_ONLY_PERMISSION` in skills.ts). */
-  readOnly?(): string[]
-  settled(projectPath: string, id: string, since: number): Promise<string | null>
-  /** The top-level conversation a recorded id belongs to (the kit's sub-agent rule, `topOf`): a sub-agent's is opened as its parent's; `orphan` when that is not here. */
-  topOf(projectPath: string, id: string): Promise<Top | null>
-  sessions(projectPath: string, also?: readonly string[]): Promise<Recorded[]>
-  install(env?: NodeJS.ProcessEnv): Install
   /** The environment the installer runs in: the one given, with the places `curl` and `brew` live added to PATH. */
   installEnvironment(env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv
   /** What to tell the person when the installer ended without a binary: plain words and the next step. */
   explain(output: string, exitCode: number, ran: string, env?: NodeJS.ProcessEnv): string
-  environment(env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv
-  signal(event: string): State | null
-  /** Enter right after a backslash is a new line of the prompt and sends nothing. Absent: it sends. */
-  escapedEnter?: true
-  active(file: string, env?: NodeJS.ProcessEnv): Promise<Running>
 }

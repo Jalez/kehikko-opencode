@@ -1,6 +1,4 @@
-
-import { issuePlaceToken } from 'kehikot-module-protocol/serve'
-import { answerHere } from 'kehikot-agent-kit/serve/here'
+import { hereWords, moduleHere, type HereNeeds as Needs, recordedFolder } from 'kehikot-agent-kit/serve/here'
 
 import { freshToken } from './doorConfig.ts'
 import { placeOf, projectIdAt, rememberPlaced, type Showing } from './live.ts'
@@ -8,7 +6,7 @@ import { ID } from './manifest.ts'
 import { placeKey } from './place.ts'
 import { placeSpace } from './spaces.ts'
 import { folderOfRecord, type Program } from './program.ts'
-import { assign, disconnect, homeOf, isDetached, ownOf, projectRoot, readPlaces, tokenFor, type NamedPlace, type Places } from './record.ts'
+import * as record from './record.ts'
 
 /**
  * `/kehikot-here`: a person types it in an OpenCode conversation, and that conversation is
@@ -51,81 +49,12 @@ import { assign, disconnect, homeOf, isDetached, ownOf, projectRoot, readPlaces,
  * somebody assigns it again.
  */
 
-export interface HereNeeds {
-  program: Program
-  /** The project of the run whose own secret the post carried (`Runs.vouch`): believed without asking anything else. */
-  vouched?: string | null
-  /** The places pages have on screen in a project, latest first (`Runs.showingIn`). */
-  showingIn(projectPath: string): Showing[]
-  /** The projects this server knows: where a record is looked for when the program cannot be asked. */
-  knownProjects(): string[]
-  /**
-   * Whether the host holds a folder as a project; `null` when no host answered in time (busy or restarting,
-   * Jalez/kehikko#629) — which says nothing about the folder, and is never said as "not a project".
-   */
-  hostHas(folder: string): Promise<boolean | null>
-  /** The record changed under this project: the lists are said again, and the page on `assigned`'s place puts it on screen. */
-  told(projectPath: string, assigned?: { key: string; session: string }): void
-  env?: NodeJS.ProcessEnv
-}
+export type HereNeeds = Needs<Program, Showing, NodeJS.ProcessEnv> & { vouched?: string | null }
 
-/**
- * Where a conversation is running, as the program says — the folder its record names, for one a
- * process holds now (vouched by its own plugin, or started on it) — or, when that cannot be asked, where its record is.
- */
-async function folderOf(id: string, needs: HereNeeds): Promise<{ folder: string; via: 'running' | 'record' } | null> {
-  if (needs.vouched) return { folder: needs.vouched, via: 'running' }
-  const found = needs.program.find(needs.env)
-  if (found.file && (await needs.program.supports(found.file)).lists) {
-    const running = await needs.program.active(found.file, needs.env)
-    if (running.known) {
-      const it = running.active.find((one) => one.session === id)
-      return it?.cwd ? { folder: it.cwd, via: 'running' } : null
-    }
-  }
-  /* The program could not be asked. The record's own folder, when that is a project this server
-     knows, is the evidence there is. */
-  const folder = await folderOfRecord(id, needs.env)
-  if (!folder) return null
-  const known = needs.knownProjects().filter((project) => project === folder)
-  return known.length === 1 ? { folder: known[0]!, via: 'record' } : null
-}
-
-/**
- * Do what `/kehikot-here <say>` asks for the conversation `id`, and say what was done in one answer for the
- * person: the agent kit's (`answerHere`), in this module's words, with where this program says the
- * conversation runs (`folderOf`) and this module's record.
- */
 export function here(id: string, say: string, needs: HereNeeds): Promise<string> {
-  return answerHere<NamedPlace, Places['places'][string], Places>(id, say, {
-    words: {
-      command: '/kehikot-here',
-      aConversation: 'an OpenCode conversation',
-      aContainer: 'an OpenCode container',
-      notFound: 'OpenCode does not list this conversation as running, and no Kehikot project has its record',
-    },
-    isId: (one) => needs.program.isId(one),
-    where: (one) => folderOf(one, needs),
-    projectRoot,
-    hostHas: (folder) => needs.hostHas(folder),
-    readPlaces,
-    showingIn: (project) => needs.showingIn(project),
-    placeOf,
-    placeKey,
-    placeSpace,
-    homeOf,
-    ownOf,
-    isDetached,
-    assign: (project, place, one, options) => assign(project, place, one, options),
-    disconnect: (project, one) => disconnect(project, one),
-    told: (project, assigned) => needs.told(project, assigned),
-    issueKey: async (project, one, kehikko) => {
-      const token = tokenFor(project, one, freshToken)
-      if (!token) return null
-      const issued = await issuePlaceToken({ module: ID, token, project, projectId: await projectIdAt(project), kehikko })
-      /* So its tell_finished, with this key, finds it (protocol 2.99.0). */
-      if (issued) rememberPlaced(token, project)
-      return issued ? token : null
-    },
+  return moduleHere<record.NamedPlace, record.Places['places'][string], record.Places>(id, say, needs, {
+    words: hereWords('/kehikot-here', 'OpenCode', 'an'),
+    where: async (one) => needs.vouched ? { folder: needs.vouched } : recordedFolder(one, needs, folderOfRecord),
+    module: ID, record, freshToken, projectIdAt, rememberPlaced, placeOf, placeKey, placeSpace,
   })
 }
