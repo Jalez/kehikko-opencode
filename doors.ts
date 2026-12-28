@@ -5,6 +5,7 @@ import { HELD_PATH, PLACE_FACTS_PARAM, PROJECT_ID } from 'kehikot-module-protoco
 import { deliveryReply, hostVouches, refuseTicket, sameTicket, settingsDoor, type Reply, type Stream } from 'kehikot-module-protocol/serve'
 import { SETTINGS, SETTINGS_FILE, settingIssue } from './settings.ts'
 import { waitingOf, TICKET, theRuns } from './live.ts'
+import { answeredAt, limitSaid } from './usage.ts'
 import { DELIVER_PATH, ID, VERSION } from './manifest.ts'
 import { isKehikkoKey, readPlaceKey } from './place.ts'
 import { PROGRAM } from './program.ts'
@@ -144,6 +145,8 @@ export async function answer(
       query.get('event') === 'Usage' ? usageOf(query) : null,
       /* What it waits for, on PermissionRequest and AskUser only: a few words each (`waitingOf`). */
       waitingOf(query.get('event') ?? '', query),
+      /* Out of usage, or an answer that says it has some again (usage.ts). */
+      query.get('event') === 'OutOfUsage' ? limitSaid(query) : query.get('event') === 'Usage' ? answeredAt(query) : null,
     )
     return took ? { status: 204, body: null } : bad('that is not a running session’s own report', 403)
   }

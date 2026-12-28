@@ -6,6 +6,8 @@ import { type CutOff } from './cutoff.ts'
 import { folderOf } from 'kehikot-agent-kit/serve/folder'
 import { foldPlaces } from 'kehikot-agent-kit/record/places'
 import { restartOf } from 'kehikot-agent-kit/record/restart'
+import type { UsageLimit } from 'kehikot-agent-kit/run/usage-limits'
+import { limitKept } from './usage.ts'
 import { beside } from 'kehikot-agent-kit/record/belong'
 import { isKehikkoKey, readPlaceKey, spaceKeyOf, type Place } from './place.ts'
 
@@ -202,6 +204,8 @@ export interface SessionEntry extends DecisionRecord {
    * (`entered` in live.ts). Replaced when it moves to another state.
    */
   stated?: { state: 'working' | 'needs-you' | 'finished'; since: number }
+  /** Out of usage, and until when (usage.ts): kept so that a restart does not forget it. */
+  limit?: UsageLimit
   /** When this module last woke it after a restart had cut it off; `told` once the person has had it on screen. */
   resumed?: { at: string; told?: boolean }
   /**
@@ -296,6 +300,7 @@ export function tidy(raw: unknown): Places {
         turned?: unknown
         resumeLine?: unknown
         stated?: { state?: unknown; since?: unknown }
+        limit?: unknown
         resumed?: { at?: unknown; told?: unknown }
         cutOff?: { through?: unknown; open?: unknown }
         decision?: { at?: unknown; text?: unknown; choices?: unknown }
@@ -326,6 +331,7 @@ export function tidy(raw: unknown): Places {
         typeof entry.stated.since === 'number' && Number.isSafeInteger(entry.stated.since) && entry.stated.since >= 0
           ? { stated: { state: entry.stated.state, since: entry.stated.since } }
           : {}),
+        ...(limitKept(entry.limit) ? { limit: limitKept(entry.limit)! } : {}),
         ...(typeof entry.resumed?.at === 'string' ? { resumed: { at: entry.resumed.at, ...(entry.resumed.told === true ? { told: true } : {}) } } : {}),
         ...(cut ? { cutOff: cut } : {}),
         ...readDecisions({ ...entry, decision: entry.decision && { ...entry.decision, choices: entry.decision.choices ?? [] } }),

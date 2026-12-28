@@ -9,8 +9,8 @@
 //
 //   - It says what the session is doing, one word at a time, to the module's own server on this
 //     computer (POST /api/state): working, waiting for an answer on screen, finished, a subagent
-//     started or finished, the tokens of the last answer. It hears OpenCode's own bus (`event`)
-//     and two hooks (`chat.message`, `tool.execute.after`). Only explicit decision commands
+//     started or finished, the tokens of the last answer, a usage limit OpenCode
+//     names. It hears OpenCode's own bus (`event`) and two hooks (`chat.message`, `tool.execute.after`). Only explicit decision commands
 //     go to /api/context. Other exceptions are subagent titles and guarded tool arguments.
 //   - At each prompt of a top-level session it asks the module what the session is to be told —
 //     its place and the modules on its kehikko, the protocol's `sessionNotes`, in full at the first
@@ -77,6 +77,9 @@ const STABLE = /^http:\/\/127\.0\.0\.1:\d{1,5}\/m\/[A-Za-z0-9._-]{1,128}$/
 /** How long a command waits for Kehikot to come back, in seconds, and how long "away" holds after a wait that ran out. */
 const GUARD_WAIT = 20
 const AWAY_MS = 5 * 60_000
+/** The reasons OpenCode names for a usage limit (`SessionRetry` at 1.19.5), and more than its own back-off ever waits (40 s). */
+const LIMITS = new Set(['free_tier_limit', 'account_rate_limit'])
+const BACK_OFF_MS = 60_000
 /** A status that says the module is not up behind whoever answered (the host's proxy while it restarts, or the module before it knows its guards). */
 const NOT_UP = new Set([502, 503, 504])
 
@@ -384,11 +387,20 @@ export const KehikotPlugin = async (input, options = {}) => {
 
   const say = async (session, word, more = {}) => {
     if (!SESSION.test(session)) return
-    if (word !== 'Usage') {
+    if (word !== 'Usage' && word !== 'OutOfUsage') {
       if (last.get(session) === word && word !== 'UserPromptSubmit') return
       last.set(session, word)
     }
     await tell(word, { thread: session, ...more })
+  }
+
+  /** Out of usage, by the reason OpenCode names; a subagent's stops the conversation waiting for it. `next` is when it
+      tries again: the reset only when the provider named one, else OpenCode's own back-off. */
+  const outOfUsage = async (id, status) => {
+    if (status?.type !== 'retry' || !LIMITS.has(status.action?.reason)) return
+    const at = Date.now()
+    const named = Number.isFinite(status.next) && status.next - at > BACK_OFF_MS
+    await say(topOf(id), 'OutOfUsage', { at, until: named ? Math.floor(status.next) : '' })
   }
 
   /* The one sentence the module sends a conversation a restart cut off, once, when the person opens it again. */
@@ -441,6 +453,7 @@ export const KehikotPlugin = async (input, options = {}) => {
           const id = p.sessionID
           const idle = event.type === 'session.idle' || p.status?.type === 'idle'
           if (!SESSION.test(id ?? '')) return
+          if (event.type === 'session.status') await outOfUsage(id, p.status)
           const child = children.get(id)
           if (child) {
             if (idle && !child.done) {
@@ -449,9 +462,7 @@ export const KehikotPlugin = async (input, options = {}) => {
             } else if (!idle) child.done = false
             return
           }
-          if (idle) await say(id, 'Stop')
-          else current(id)
-          return
+          return idle ? say(id, 'Stop') : current(id)
         }
         case 'permission.asked':
         case 'permission.updated':
@@ -495,6 +506,7 @@ export const KehikotPlugin = async (input, options = {}) => {
             window: limit?.context ?? '',
             compactAt: limit?.compactAt ?? '',
             summary: info.summary ? 1 : '',
+            at: info.error ? '' : n(info.time.completed), // one that failed is no proof of usage
           })
         }
         default:

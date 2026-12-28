@@ -388,6 +388,7 @@ function describe(places: Places, id: string, about: { label?: string; lastActiv
     ...(was?.looked ? { looked: was.looked } : {}),
     ...restartOf(was),
     ...(was?.stated ? { stated: was.stated } : {}),
+    ...(was?.limit ? { limit: was.limit } : {}),
     ...(was?.resumed ? { resumed: was.resumed } : {}),
     ...(was?.cutOff ? { cutOff: was.cutOff } : {}),
     ...readDecisions(was),

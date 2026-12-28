@@ -130,7 +130,7 @@ const SIGNALS: Record<string, State> = {
 }
 
 /** Every word the plugin may post; anything else is dropped. */
-export const WORDS: readonly string[] = ['Ready', 'SessionStart', 'UserPromptSubmit', 'PostToolUse', 'PermissionRequest', 'AskUser', 'Stop', 'Interrupt', 'Compacted', 'SubagentStart', 'SubagentStop', 'Usage']
+export const WORDS: readonly string[] = ['Ready', 'SessionStart', 'UserPromptSubmit', 'PostToolUse', 'PermissionRequest', 'AskUser', 'Stop', 'Interrupt', 'Compacted', 'SubagentStart', 'SubagentStop', 'Usage', 'OutOfUsage']
 
 /* ------------------------------------------------------------------------ *
  * Which process was started on which conversation

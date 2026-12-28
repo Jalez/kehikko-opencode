@@ -62,6 +62,11 @@ export class OpenCodeWorld implements PlacesWorld {
     this.program_ = program
   }
 
+  /** Put something back when the scenario ends. */
+  after(undo: () => void): void {
+    this.undo.push(undo)
+  }
+
   private readonly running: Active[]
   private readonly program_: Program
 

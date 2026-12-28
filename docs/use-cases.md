@@ -77,3 +77,10 @@ Run `bun test` as in module CI. Each scenario below names a journey in its linke
 - Only the person can retire an earlier question
 - A question sent through the agent door keeps its choices
 - A legacy question keeps its choices and identity
+
+## UC-OPENCODE-14 [See when a conversation is out of usage](../behaviour/usage.feature)
+
+- Only the conversation at its limit is out of usage, until the reset OpenCode names
+- A limit with no reset is tried again after fifteen minutes
+- The next answer ends the limit
+- An ordinary retry is not a usage limit
