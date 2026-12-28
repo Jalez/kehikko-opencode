@@ -385,6 +385,27 @@ const { placedKeys, rememberPlaced, activityRows, currentActivity, recordRows, t
   module: ID, sameProject, saidName, endOf, placeEntryFor, placeAt, placeSpace,
   decisionRows, decisionPriority, cutOffWords,
 })
+/** The plugin can report a limit before OpenCode records the session. Use the same
+ * record writer on receipt and when the session settles. */
+const limitRecord = {
+  place(projectPath: string, id: string) {
+    const read = readPlaces(projectPath)
+    return read.ok ? rowPlace(placeEntryFor(read.value, id)) : undefined
+  },
+  keep(projectPath: string, id: string, limit: UsageLimit | null): void {
+    markSession(projectPath, id, (entry) => {
+      if (entry.limit?.since === limit?.since && entry.limit?.until === limit?.until) return false
+      if (limit) entry.limit = limit
+      else delete entry.limit
+      return true
+    })
+  },
+}
+
+function unwatched(projectPath: string, place: NamedPlace, session: string | null) {
+  return { what: 'session', projectPath, projectId: projectIdAt(projectPath), place, session, unwatched: true, cols: 120, rows: 40 } as const
+}
+
 export { rememberPlaced, activityRows, recordRows }
 
 /** A turn's end that needs the person, as a notice says it: the event's words, then its own. */
@@ -442,7 +463,11 @@ export class Runs extends TitledRuns<Run, Places, Context, GuardAnswer | typeof 
 
       return recordRows(places, projectPath, now, titles)
     }, mark: markSession, markAll: markSessions, entryOf: placeEntryFor, idsOf: recordedIds, transcript: recordFile, stat: (file: string) => stat(file), cutOffs, lastPrompt, midTurn },
-    readKeptGuards, writeKeptGuards, placedKeys, byToken, markSession, tellAdopted, tellVouched, tellUnheard, currentActivity,
+    readKeptGuards, writeKeptGuards, placedKeys, byToken, markSession, tellAdopted, tellVouched, tellUnheard,
+    currentActivity: (...args: Parameters<typeof currentActivity>) => {
+      const [, , project] = args
+      return this.limits.list(currentActivity(...args), project ?? undefined)
+    },
     isDetached, homeOf, assign, attach, rejectSwitchedStop: true, subagents: true,  seen: () => [], skipSwitchedDigest: true, freshToken, changeAttachment, learnedSession, isPlaceless, placeEntryFor, removeKit, follow, placeKey, projectRoot, learnSession,
     reserveSwitched: true, switching: (run: Run) => { run.switchVersion = (run.switchVersion ?? 0) + 1 } }
   readonly durable = true as const
@@ -456,22 +481,9 @@ export class Runs extends TitledRuns<Run, Places, Context, GuardAnswer | typeof 
   private readonly limits = new UsageLimits({
     now: () => this.now(),
     changed: () => this.changed(),
-    place: (projectPath, id) => {
-      const read = readPlaces(projectPath)
-      return read.ok ? rowPlace(placeEntryFor(read.value, id)) : undefined
-    },
+    ...limitRecord,
     says: limitWords,
-    keep: (projectPath, id, limit) => this.keepLimit(projectPath, id, limit),
   })
-  /** Write a conversation's limit in its record, or take it off; one the record does not hold yet is written when it does (`settle`). */
-  private keepLimit(projectPath: string, id: string, limit: UsageLimit | null): void {
-    markSession(projectPath, id, (entry) => {
-      if (entry.limit?.since === limit?.since && entry.limit?.until === limit?.until) return false
-      if (limit) entry.limit = limit
-      else delete entry.limit
-      return true
-    })
-  }
 
   /** The tokens of an answer, a compaction (meter.ts) or a usage limit (usage.ts): nothing about the session's state. */
   private heardUse(run: Run, id: string, event: string, usage: Reported | null, limit: LimitSaid): void {
@@ -484,9 +496,6 @@ export class Runs extends TitledRuns<Run, Places, Context, GuardAnswer | typeof 
   }
 
 
-  override activity(project: string | null = null) {
-    return this.limits.list(super.activity(project), project ?? undefined)
-  }
   override endAll() {
     this.limits.end()
     super.endAll()
@@ -644,16 +653,7 @@ export class Runs extends TitledRuns<Run, Places, Context, GuardAnswer | typeof 
   async resumeFor(key: string, text: string, messages: readonly AgentMessage[] = [], report?: ReportSubmission): Promise<boolean> {
     const where = this.asleep.get(key)
     if (!where || this.runOf(key)) return false
-    const run = await this.start(where.projectPath, key, {
-      what: 'session',
-      projectPath: where.projectPath,
-      projectId: projectIdAt(where.projectPath),
-      place: where.place,
-      session: key,
-      unwatched: true,
-      cols: 120,
-      rows: 40,
-    })
+    const run = await this.start(where.projectPath, key, unwatched(where.projectPath, where.place, key))
     if ('code' in run) {
       this.log(`opencode: a message came for ${key}, which could not be resumed — ${run.why}`)
       return false
@@ -714,12 +714,7 @@ export class Runs extends TitledRuns<Run, Places, Context, GuardAnswer | typeof 
     this.know(root.value)
     /* Under the id `start` already answered (protocol 2.99.0): the run is found by it from the start. */
     const run = await this.start(root.value, given ?? this.program.newId(), {
-      what: 'session',
-      projectPath: root.value,
-      projectId: projectIdAt(root.value),
-      place,
-      session: null,
-      unwatched: true,
+      ...unwatched(root.value, place, null),
       /* A value that starts with a dash is not taken for `--prompt`: it would be read as a flag. */
       /* One that only reads is told so first (protocol 2.126.0); its permissions are what hold it. */
       prompt: ((said) => (said.trimStart().startsWith('-') ? `Task: ${said}` : said))(prepare ? `${PREPARE_SAYS.brief}\n\n${brief}` : brief),
@@ -727,8 +722,6 @@ export class Runs extends TitledRuns<Run, Places, Context, GuardAnswer | typeof 
       task: true,
       ...(placeless ? { placeless: true as const } : {}),
       ...(folder ? { folder } : {}),
-      cols: 120,
-      rows: 40,
     })
     if ('code' in run) return { ok: false, why: run.why }
     run.title = title
@@ -942,7 +935,7 @@ export class Runs extends TitledRuns<Run, Places, Context, GuardAnswer | typeof 
     /* Asked before the record held it. */
     this.finishRecord(run, label)
     const limit = this.limits.of(run.projectPath, run.settled)
-    if (limit) this.keepLimit(run.projectPath, run.settled, limit)
+    if (limit) limitRecord.keep(run.projectPath, run.settled, limit)
 
   }
 

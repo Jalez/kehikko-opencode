@@ -1,4 +1,4 @@
-import { type Context as MeterContext, meterWords, costSaid, type Compaction, type Usage, windowFor, percentOf } from 'kehikot-agent-kit/record/meter'
+import { type Context as MeterContext, meterWords, costSaid, type Compaction, type Usage, windowFor, gaugeContext } from 'kehikot-agent-kit/record/meter'
 export { tokensSaid, costSaid, type Compaction, type Usage, windowFor, percentOf } from 'kehikot-agent-kit/record/meter'
 
 /**
@@ -168,27 +168,23 @@ export type Context = MeterContext<'plugin'>
 export function contextOf(gauge: Gauge | null, recordCost: number | null = null, live = true): Context | null {
   if (!gauge && recordCost === null) return null
   const g = gauge ?? emptyGauge()
-  const { window, sure } = windowFor(g.window)
-  if (g.tokens === null && !g.model && !g.compactions && recordCost === null) return null
-  const { compactAt, warnAt, effective } = thresholds(window, g.compactAt)
-  const tokens = g.tokens
+  const context = gaugeContext(
+    { ...g, personTurn: false, costSince: false },
+    'plugin',
+    window => thresholds(window, g.compactAt),
+    modelName,
+  )
+  if (!context && recordCost === null) return null
   const usd = recordCost !== null && recordCost > 0 ? recordCost : g.cost
+  // A session can have a recorded cost before the plugin has reported any usage.
+  const { window, sure } = windowFor(g.window)
   return {
-    tokens,
-    window,
-    windowSure: sure,
-    percent: tokens === null || window === 0 ? null : percentOf(tokens, window),
-    compactAt,
-    warnAt,
-    effective,
-    soon: tokens !== null && window > 0 && tokens >= warnAt,
-    model: g.model ? { id: g.model, name: modelName(g.model) } : null,
+    ...(context ?? {
+      tokens: null, window, windowSure: sure, percent: null, ...thresholds(window, g.compactAt),
+      soon: false, model: null, compacted: null, split: g.usage, from: 'plugin', at: g.usageAt,
+    }),
     cost: usd !== null && usd > 0 ? { usd, live } : null,
-    compacted: g.compactions && g.last ? { times: g.compactions, last: g.last } : null,
     afterCompact: g.compactedSince,
-    split: g.usage,
-    from: 'plugin',
-    at: g.usageAt,
   }
 }
 
