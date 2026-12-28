@@ -30,7 +30,7 @@ export interface Api {
    */
   restart?(session: string, why?: 'moved' | 'doors' | 'folders'): Promise<void>
   /** A person's say: make the conversation on screen this place's own (`own`). Rewrites the record. */
-  assign?(projectPath: string, key: string, session: string, own: boolean, kehikkoName?: string): Promise<void>
+  assign?(projectPath: string, key: string, session: string, own: boolean, kehikkoName?: string, replace?: readonly string[]): Promise<void>
   /** Which doors a running session would be given now that it was not; null when not known. */
   doors?(session: string): Promise<{ added: string[]; removed: string[] } | null>
   /**
@@ -77,8 +77,8 @@ export const api: Api = {
   async restart(session, why = 'moved') {
     answered(await ask('./api/restart', { body: { session, why } }))
   },
-  async assign(projectPath, key, session, own, kehikkoName) {
-    answered(await ask('./api/assign', { body: { projectPath, key, session, own, ...(kehikkoName ? { names: { kehikko: kehikkoName } } : {}) } }))
+  async assign(projectPath, key, session, own, kehikkoName, replace) {
+    answered(await ask('./api/assign', { body: { projectPath, key, session, own, replace, ...(kehikkoName ? { names: { kehikko: kehikkoName } } : {}) } }))
   },
   async doors(session) {
     return answered(await ask<{ ok: true; changed: { added: string[]; removed: string[] } | null }>('./api/doors', { query: { session }, ticket: true })).changed

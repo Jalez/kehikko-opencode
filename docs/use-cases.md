@@ -70,3 +70,10 @@ Run `bun test` as in module CI. Each scenario below names a journey in its linke
 ## UC-OPENCODE-12 [Retry a failed installation](../behaviour/program.feature)
 
 - Inspect a failed installation and retry
+
+## UC-OPENCODE-13 [Keep questions until explicitly resolved](../behaviour/decisions.feature)
+
+- Two identical questions survive an unrelated task and a wake
+- Only the person can retire an earlier question
+- A question sent through the agent door keeps its choices
+- A legacy question keeps its choices and identity

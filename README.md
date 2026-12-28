@@ -75,10 +75,12 @@ framing it: a session belongs to a project, and only a host says which.
   `tell_finished`, or a subagent finishes that is OpenCode's `explore` agent or whose task reads as
   research (the task tool's child session, `session.created` with a `parentID`).
 - **How a turn ended** (protocol 2.55.0, `turnEnd`), applied when the plugin says `Stop`: an agent
-  that asked in its reply and called `tell_finished({ event: "needs-decision", label })` is an
-  `attention` item, "Needs your decision", carrying the question's words and the session (protocol
-  2.120.0: no choices; `choices` from a cached tool list is ignored and said so). The Inbox notifies;
-  the person answers in the session, and the next prompt withdraws it. **Go to it** (`opened.go`)
+  can ask a question with `tell_finished({ event: "needs-decision", label, choices })`.
+  Each question keeps its own Inbox item and optional choices across tasks and restarts.
+  Answer that item or use its code in chat with `reply CODE answer`, `cancel CODE` or
+  `supersede OLD NEW` to confirm a newer question replaces the older one.
+  The plugin forwards these commands to the local module. The session record retains answers.
+  **Go to it** (`opened.go`)
   lands on the question once the conversation is on screen (`kehikot-agent-kit/page/land-on`: the
   foot of the screen for a question drawn now, else the decision's last line searched for in the
   scrollback, else "Opened the conversation; the question is further up." — unverified whether an
@@ -283,7 +285,7 @@ say it again, and `read_messages` keeps it as history.
 
 ## What it never does
 
-- It never sends a prompt of anybody's. Its one sentence goes, once, to a conversation a restart
+- The plugin keeps ordinary prompts out of context requests. Its one sentence goes, once, to a conversation a restart
   cut off, behind the person's setting; and `/compact` or `/clear`, on a person's press; and the protocol's one line
   saying a message came, to a session idle at its prompt, behind the person's setting.
 - It never widens what OpenCode may do: no `--auto`, no `permission: allow`; the approval setting

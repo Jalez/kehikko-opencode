@@ -64,9 +64,9 @@ export const securitySteps = defineSteps<SecurityWorld>((define) => {
   define('it is told: {string}', (w, words) => has(w.said!.text, String(words), 'what /kehikot-here said'))
 
   /* Messaging */
-  define('{string} and {string}, two conversations the module launched in {string}', async (w, one, two, space) => {
+  define('{string} and {string}, two conversations the module launched in {string} and {string}', async (w, one, two, space, other) => {
     await w.launchedIn(String(one), String(space))
-    await w.launchedIn(String(two), String(space))
+    await w.launchedIn(String(two), String(other))
   })
   define('{string} sends a message giving the key of {string}', (w, title, other) => w.sendsWithKeyOf(String(title), String(other)))
   define('the message is sent as {string}', (w, title) => {

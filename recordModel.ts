@@ -1,4 +1,7 @@
-import { KEHIKOT_DIR, messageChoicesSchema, taskStepSchema } from 'kehikot-module-protocol'
+import { readDecisions, type DecisionRecord } from 'kehikot-agent-kit/run/decisions'
+export type { KeptDecision } from 'kehikot-agent-kit/run/decisions'
+import { KEHIKOT_DIR, taskStepSchema } from 'kehikot-module-protocol'
+import { readStarting, type Starting } from 'kehikot-agent-kit/record/attachment'
 import { type CutOff } from './cutoff.ts'
 import { folderOf } from 'kehikot-agent-kit/serve/folder'
 import { foldPlaces } from 'kehikot-agent-kit/record/places'
@@ -137,7 +140,7 @@ export interface PlaceEntry {
   own?: string
 }
 
-export interface SessionEntry {
+export interface SessionEntry extends DecisionRecord {
   /** When this module first recorded it. */
   added: string
   label: string
@@ -207,12 +210,6 @@ export interface SessionEntry {
    */
   cutOff?: { through: number; open: CutOff[] }
   /**
-   * The decision its agent asked the person for and they have not answered: what its Inbox item is
-   * made of (`recordRows` in live.ts), kept while the conversation is put away and after a restart.
-   * `at` is the item's `since`: a dismissed one stays dismissed. Gone once the person answers.
-   */
-  decision?: KeptDecision
-  /**
    * The step of a plan it was started for (`agent.tasks`'s `start`, protocol 2.117.0), as the host wrote it:
    * what `/api/kehikot/place` says beside its place (protocol 2.124.0), a hint the host checks against its
    * own record of the start. Written once, when the task's conversation is first recorded.
@@ -250,14 +247,8 @@ export interface SessionEntry {
   folder?: string
 }
 
-/** A question as it is kept: when it was asked, its whole text and its choices. */
-export interface KeptDecision {
-  at: number
-  text: string
-  choices: string[]
-}
-
 export interface Places {
+  starting?: Starting
   version: 1
   places: Record<string, PlaceEntry>
   sessions: Record<string, SessionEntry>
@@ -318,7 +309,6 @@ export function tidy(raw: unknown): Places {
       }
       const via = entry.seen?.via
       const cut = cutOffOf(entry.cutOff)
-      const decision = decisionOf(entry.decision)
       out.sessions[id] = {
         added: typeof entry.added === 'string' ? entry.added : '',
         label: typeof entry.label === 'string' ? entry.label.slice(0, 200) : '',
@@ -338,7 +328,7 @@ export function tidy(raw: unknown): Places {
           : {}),
         ...(typeof entry.resumed?.at === 'string' ? { resumed: { at: entry.resumed.at, ...(entry.resumed.told === true ? { told: true } : {}) } } : {}),
         ...(cut ? { cutOff: cut } : {}),
-        ...(decision ? { decision } : {}),
+        ...readDecisions({ ...entry, decision: entry.decision && { ...entry.decision, choices: entry.decision.choices ?? [] } }),
         ...(stepOf(entry.step) ? { step: stepOf(entry.step)! } : {}),
         ...(entry.prepare === true ? { prepare: true as const } : {}),
         ...(entry.task === true ? { task: true as const } : {}),
@@ -350,7 +340,7 @@ export function tidy(raw: unknown): Places {
     }
   }
   /* A place is its space's instance (protocol 2.133.0): older entries are found under their space, nothing rewritten (the agent kit's `foldPlaces`). */
-  return { version: 1, ...foldPlaces(out, { spaceKeyOf }, (lead, sessions) => ({ ...lead, sessions })) }
+  return { version: 1, ...readStarting(raw, readPlaceKey), ...foldPlaces(out, { spaceKeyOf }, (lead, sessions) => ({ ...lead, sessions })) }
 }
 
 function readPlaceEntries(places: unknown, out: Places) {
@@ -386,13 +376,6 @@ export function besideOf(said: { key?: unknown; id?: unknown } | null | undefine
 function stepOf(raw: unknown): { module: string; epic: string; id: string } | null {
   const read = taskStepSchema.safeParse(raw)
   return read.success ? { module: read.data.module, epic: read.data.epic, id: read.data.id } : null
-}
-
-/** A kept question as read back, or null for anything that is not one. */
-function decisionOf(raw: { at?: unknown; text?: unknown; choices?: unknown } | undefined): KeptDecision | null {
-  if (!raw || typeof raw.at !== 'number' || !Number.isSafeInteger(raw.at) || raw.at < 0 || typeof raw.text !== 'string' || !raw.text.trim()) return null
-  const choices = messageChoicesSchema.safeParse(raw.choices)
-  return { at: raw.at, text: raw.text.slice(0, 1000), choices: choices.success ? choices.data : [] }
 }
 
 /** A cut-off mark as read back, or null for anything that is not one. At most eight tasks are kept open. */

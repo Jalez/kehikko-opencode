@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useContextControls } from 'kehikot-agent-kit/page/context-controls'
 
 import { contextWords, costSaid, percentOf, tokensSaid, type Context } from '../../meter.ts'
 import { CLEAR_MEANS, COMPACT_MEANS } from './footer.ts'
@@ -27,9 +27,7 @@ import { Button } from '@/components/ui/button'
 export type Command = 'compact' | 'clear'
 
 /** How long Clear stays armed for its second press. */
-export const ARMED_MS = 6_000
-/** How long a sentence the line said in place of the figure stays. */
-const SAID_MS = 6_000
+export { ARMED_MS } from 'kehikot-agent-kit/page/context-controls'
 
 /** What the line says while Clear is armed: that the session starts over, and that the old one is kept. */
 export const CLEAR_ARMED = 'Clear starts this session over as a new conversation. This one is kept: reopen it from the View menu or with /sessions. Press Clear again to clear.'
@@ -117,76 +115,9 @@ type ContextLineProps = {
   armedMs?: number
 }
 
-function useContextControls({ ready, onCommand, answer = null, armedMs = ARMED_MS }: ContextLineProps) {
-  const [open, setOpen] = useState(false)
-  const [armed, setArmed] = useState(false)
-  const [said, setSaid] = useState<{ text: string; at: number } | null>(null)
-  const panel = useId()
-  const trigger = useRef<HTMLButtonElement>(null)
-  const box = useRef<HTMLDivElement>(null)
-
-  /* Armed for a while, and no longer: a second press long after the first is not an answer to it. */
-  useEffect(() => {
-    if (!armed) return
-    const off = setTimeout(() => setArmed(false), armedMs)
-    return () => clearTimeout(off)
-  }, [armed, armedMs])
-  /* Not ready any more: nothing stays armed. */
-  useEffect(() => {
-    if (ready) setArmed(false)
-  }, [ready])
-  useEffect(() => {
-    if (!said) return
-    const off = setTimeout(() => setSaid(null), SAID_MS)
-    return () => clearTimeout(off)
-  }, [said])
-  useEffect(() => {
-    if (answer && !answer.ok && answer.why) setSaid({ text: answer.why, at: answer.at })
-  }, [answer?.at])
-  /* The breakdown closes on Escape and on a press outside it; focus goes back to what opened it. */
-  useEffect(() => {
-    if (!open && !armed) return
-    const key = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      if (open) {
-        setOpen(false)
-        trigger.current?.focus()
-      }
-      setArmed(false)
-    }
-    const press = (event: PointerEvent) => {
-      if (box.current && !box.current.contains(event.target as Node)) setOpen(false)
-    }
-    window.addEventListener('keydown', key)
-    window.addEventListener('pointerdown', press)
-    return () => {
-      window.removeEventListener('keydown', key)
-      window.removeEventListener('pointerdown', press)
-    }
-  }, [open, armed])
-
-  const press = (which: Command) => {
-    if (ready) {
-      setArmed(false)
-      setSaid({ text: `${which === 'compact' ? 'Compact' : 'Clear'} waits: ${ready}`, at: Date.now() })
-      return
-    }
-    if (which === 'clear' && !armed) {
-      setArmed(true)
-      return
-    }
-    setArmed(false)
-    const went = onCommand(which)
-    setSaid({ text: went ? (which === 'compact' ? 'Compact sent: OpenCode is compacting the conversation.' : 'Clear sent: a new conversation starts here.') : 'The session’s connection is not open; nothing was sent.', at: Date.now() })
-  }
-
-  const message = armed ? CLEAR_ARMED : said?.text ?? null
-  return { open, setOpen, armed, setArmed, panel, trigger, box, message, press }
-}
-
 export function ContextLine(props: ContextLineProps) {
   const { context, ready } = props
-  const { open, setOpen, armed, setArmed, panel, trigger, box, message, press } = useContextControls(props)
+  const { open, setOpen, armed, setArmed, panel, trigger, box, message, press } = useContextControls(props, 'OpenCode', CLEAR_ARMED)
   const words = context ? contextWords(context) : null
   return (
     <div ref={box} className="@container relative border-t text-[11px]" data-context-line data-ready={ready ? 'no' : 'yes'}>

@@ -1,3 +1,4 @@
+import { AttachmentConflict } from 'kehikot-agent-kit/record/belong'
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import { kehikotDir, moduleDir, moduleFile, within } from 'kehikot-module-protocol'
@@ -91,6 +92,7 @@ const RECORD_FILES: TextFiles = {
  */
 const held = new HeldWrites(RECORD_FILES, (file, error) => console.error(`%s: %s could not be written: %s`, ID, file, error instanceof Error ? error.message : String(error)))
 process.on('exit', () => held.flush())
+export function flushRecord(): void { held.flush() }
 
 /** The record read once per event and parsed once per version, shared frozen (the agent kit's `record/reads`). */
 const reads = new RecordReads<Places>((text) => tidy(JSON.parse(text)))
@@ -99,17 +101,32 @@ const reads = new RecordReads<Places>((text) => tidy(JSON.parse(text)))
  * Read, change, write — with no `await` anywhere between, on purpose (see the
  * essay above). What is written is held until the event is over (`held`).
  */
-export function change(projectPath: string | null | undefined, edit: (places: Places) => void | boolean): Result<Places> {
+export function change(projectPath: string | null | undefined, edit: (places: Places) => void | boolean, durable = false): Result<Places> {
   const file = fileFor(projectPath, true)
   if (!file.ok) return file
   const read = load(file.value, true)
   if (!read.ok) return read
   /* An edit that answers false found nothing to do, and nothing is written — unless runs that ended done leave
      their places now (the agent kit's `sweepRuns`: a run is never a place's own or last open, and goes once done). */
-  const declined = edit(read.value) === false
+  let declined: boolean
+  try {
+    declined = edit(read.value) === false
+  } catch (error) {
+    if (error instanceof AttachmentConflict) return { ok: false, error: error.message }
+    throw error
+  }
   const swept = sweepRuns(read.value)
   if (declined && !swept) return read
-  held.write(file.value, `${JSON.stringify(writtenPlaces(read.value), null, 2)}\n`)
+  const text = `${JSON.stringify(writtenPlaces(read.value), null, 2)}\n`
+  try {
+    if (durable) {
+      held.flush()
+      writeWhenChanged(RECORD_FILES, file.value, text)
+    } else held.write(file.value, text)
+  } catch {
+    reads.changed()
+    return { ok: false, error: 'Could not save the attachment. Check the project folder and retry.' }
+  }
   /* What this event read before the change is not what the record holds now. */
   reads.changed()
   return read
@@ -164,8 +181,21 @@ function fileFor(projectPath: string | null | undefined, make: boolean, name: st
      into, and again after, for what mkdir just made. */
   const escaped = escapesAny(root.value, levels)
   if (escaped) return { ok: false, error: escaped }
+  // A file in either directory position is a storage error even for a
+  // reader. Treating the record as empty would allow another launch.
+  try {
+    if (levels.some((level) => existsSync(level) && !statSync(level).isDirectory())) {
+      return { ok: false, error: 'The project’s agent record folder is blocked by a file.' }
+    }
+  } catch {
+    return { ok: false, error: 'Could not check the project’s agent record folder.' }
+  }
   if (make) {
-    mkdirSync(dir, { recursive: true })
+    try {
+      mkdirSync(dir, { recursive: true })
+    } catch {
+      return { ok: false, error: 'Could not save the attachment. Check the project’s .kehikot folder and retry.' }
+    }
     const after = escapesAny(root.value, levels)
     if (after) return { ok: false, error: after }
   }
