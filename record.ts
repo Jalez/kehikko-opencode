@@ -10,7 +10,7 @@ export type { Settings } from './settings.ts'
 export const {
   sessionsAt, recordedIds, attach, rekey, follow, stayDetached,
   passToken, homeOf, placeAt, ownOf, isPlaceless, byToken,
-  ignore, born, assign, sighted, tokenFor, detach,
+  ignore, born, assign, sighted, tokenFor, detach, rename,
   disconnect, note, markSession, markSessions, readsOnly, startedForSpace,
   recordedFolder,
 } = sessionRecords(ID, {
