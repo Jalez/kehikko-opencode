@@ -7,6 +7,7 @@ import { view } from './sessionListing.ts'
 
 export type { Rpc } from 'kehikot-agent-kit/serve/session-tools'
 export const mcp = sessionTools(view, theRuns, manifest, protocol, WHERE, {
+  messaging: { host: process.env.KEHIKOT_HOST, door: process.env.KEHIKOT_MESSAGE_DOOR },
   adopt: manifest.ADOPT,
   guard: { scope: 'all', blocked: token => theRuns().switchedToken(token), message: 'This terminal switched conversations. Return to the original conversation to use its tools.' },
   details: '`runningElsewhere` is on a session an OpenCode process this module did not start holds open (a '
